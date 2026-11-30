@@ -4,7 +4,7 @@ export default function handler(req, res) {
   }
 
   const token = process.env.cesium_ion_token;
-
+  
   if (!token) {
     return res.status(500).json({
       error: "Cesium ion token is not configured"
