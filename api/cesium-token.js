@@ -1,16 +1,20 @@
 export default function handler(req, res) {
   if (req.method !== "GET") {
-    return res.status(405).end();
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ error: "Method not allowed" });
   }
 
   const token = process.env.cesium_ion_token;
 
-  if (!token) {
+  res.setHeader("Cache-Control", "no-store");
+
+  if (typeof token !== "string" || !token.trim()) {
     return res.status(500).json({
-      error: "Cesium ion token is not configured"
+      error: "cesium_ion_token is not configured"
     });
   }
 
-  res.setHeader("Cache-Control", "no-store");
-  return res.status(200).json({ token });
+  return res.status(200).json({
+    token: token.trim()
+  });
 }
