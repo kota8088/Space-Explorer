@@ -237,20 +237,17 @@
       earth: {
         name: "地球",
         assetId: 2275207,
-        dataName: "Google Photorealistic 3D Tiles",
-        rotationPeriodSeconds: null
+        dataName: "Google Photorealistic 3D Tiles"
       },
       moon: {
         name: "月",
         assetId: 2684829,
-        dataName: "Cesium Moon 3D Tiles",
-        rotationPeriodSeconds: 30
+        dataName: "Cesium Moon 3D Tiles"
       },
       mars: {
         name: "火星",
         assetId: 3644333,
-        dataName: "Cesium Mars 3D Tiles",
-        rotationPeriodSeconds: 20
+        dataName: "Cesium Mars 3D Tiles"
       }
     };
 
@@ -261,7 +258,6 @@
     let activeBody = "earth";
     let currentTileset = null;
     let tilesetGeneration = 0;
-    let rotationState = null;
 
     function setStatus(message) {
       $("status").textContent = message;
@@ -322,21 +318,16 @@
 
     function renderInfo(state = "読み込み中") {
       const body = BODIES[activeBody];
-      const rotationText = body.rotationPeriodSeconds
-        ? `${body.rotationPeriodSeconds}秒で1回転（表示用）`
-        : "なし";
 
       $("infoContent").textContent =
         `天体: ${body.name}\n` +
         `3D Tiles Asset ID: ${body.assetId}\n` +
         `データ: ${body.dataName}\n` +
-        `表示用回転: ${rotationText}\n` +
+        `自転: なし\n` +
         `状態: ${state}`;
     }
 
     function removeCurrentTileset() {
-      rotationState = null;
-
       if (!viewer || !currentTileset) return;
 
       try {
@@ -390,87 +381,6 @@
       });
 
       return true;
-    }
-
-    function startRotation(tileset, bodyKey) {
-      const body = BODIES[bodyKey];
-
-      if (!body.rotationPeriodSeconds) {
-        rotationState = null;
-        return;
-      }
-
-      const sphere = tileset.boundingSphere;
-
-      if (
-        !sphere ||
-        !sphere.center ||
-        !Number.isFinite(sphere.radius) ||
-        sphere.radius <= 0
-      ) {
-        console.warn(`${body.name}の回転中心を取得できませんでした。`);
-        rotationState = null;
-        return;
-      }
-
-      rotationState = {
-        tileset,
-        center: Cesium.Cartesian3.clone(sphere.center),
-        baseModelMatrix: Cesium.Matrix4.clone(
-          tileset.modelMatrix,
-          new Cesium.Matrix4()
-        ),
-        periodSeconds: body.rotationPeriodSeconds,
-        startedAt: performance.now()
-      };
-    }
-
-    function updateRotation() {
-      if (!viewer || !rotationState || !currentTileset) return;
-      if (rotationState.tileset !== currentTileset) return;
-
-      const state = rotationState;
-      const elapsedSeconds = (performance.now() - state.startedAt) / 1000;
-      const angle =
-        (elapsedSeconds / state.periodSeconds) * Cesium.Math.TWO_PI;
-
-      const center = state.center;
-      const negativeCenter = Cesium.Cartesian3.negate(
-        center,
-        new Cesium.Cartesian3()
-      );
-
-      const toOrigin = Cesium.Matrix4.fromTranslation(
-        negativeCenter,
-        new Cesium.Matrix4()
-      );
-
-      const rotation = Cesium.Matrix4.fromRotationTranslation(
-        Cesium.Matrix3.fromRotationZ(angle),
-        Cesium.Cartesian3.ZERO,
-        new Cesium.Matrix4()
-      );
-
-      const fromOrigin = Cesium.Matrix4.fromTranslation(
-        center,
-        new Cesium.Matrix4()
-      );
-
-      const rotationAroundCenter = Cesium.Matrix4.multiply(
-        fromOrigin,
-        Cesium.Matrix4.multiply(
-          rotation,
-          toOrigin,
-          new Cesium.Matrix4()
-        ),
-        new Cesium.Matrix4()
-      );
-
-      currentTileset.modelMatrix = Cesium.Matrix4.multiply(
-        rotationAroundCenter,
-        state.baseModelMatrix,
-        new Cesium.Matrix4()
-      );
     }
 
     function goHome() {
@@ -536,20 +446,12 @@
         if (isEarth) {
           viewer.scene.globe.show = true;
           viewer.scene.skyAtmosphere.show = true;
-          rotationState = null;
           showEarthView();
-          setStatus(`${body.dataName}を表示しています。`);
         } else {
           viewer.scene.globe.show = false;
           viewer.scene.skyAtmosphere.show = false;
 
-          startRotation(tileset, bodyKey);
-
-          if (focusTileset(tileset)) {
-            setStatus(
-              `${body.name}を表示しています。${body.rotationPeriodSeconds}秒で1回転します。`
-            );
-          } else {
+          if (!focusTileset(tileset)) {
             setStatus(
               `${body.name}のTilesetは読み込めましたが、表示範囲を取得できません。`
             );
@@ -557,6 +459,11 @@
         }
 
         viewer.scene.requestRender();
+
+        if (isEarth || currentTileset === tileset) {
+          setStatus(`${body.name}を表示しています。`);
+        }
+
         renderInfo("3Dデータの読み込み完了");
       } catch (error) {
         if (requestId !== tilesetGeneration) return;
@@ -569,7 +476,6 @@
         // 読み込み失敗時は地球を表示して黒画面を避ける。
         viewer.scene.globe.show = true;
         viewer.scene.skyAtmosphere.show = true;
-        rotationState = null;
 
         const details = getErrorDetails(error);
         const authHint = looksLikeAuthError(error)
@@ -725,16 +631,13 @@
       const controller = viewer.scene.screenSpaceCameraController;
       controller.enableCollisionDetection = false;
 
-      // ドラッグ中のカメラ移動量の上限。0.2から0.5へ上げて反応を改善。
+      // ドラッグ中のカメラ移動量を上げて、操作の反応を改善する。
       controller.maximumMovementRatio = 0.5;
 
-      // これらは主にドラッグやズームを離した後の慣性に関する設定。
+      // ドラッグを離した後の慣性設定。
       controller.inertiaSpin = 0.25;
       controller.inertiaTranslate = 0.75;
       controller.inertiaZoom = 0.7;
-
-      // 月・火星の表示用自転を毎フレーム更新する。
-      viewer.clock.onTick.addEventListener(updateRotation);
 
       setupControls();
       showEarthView();
