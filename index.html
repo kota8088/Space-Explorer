@@ -517,7 +517,9 @@
         }
 
         tileset.show = true;
-        tileset.maximumScreenSpaceError = 8;
+
+        // 値を大きくすると描画負荷が下がり、細部の表示は少し粗くなる。
+        tileset.maximumScreenSpaceError = 16;
 
         if (tileset.tileFailed) {
           tileset.tileFailed.addEventListener((event) => {
@@ -722,7 +724,11 @@
 
       const controller = viewer.scene.screenSpaceCameraController;
       controller.enableCollisionDetection = false;
-      controller.maximumMovementRatio = 0.2;
+
+      // ドラッグ中のカメラ移動量の上限。0.2から0.5へ上げて反応を改善。
+      controller.maximumMovementRatio = 0.5;
+
+      // これらは主にドラッグやズームを離した後の慣性に関する設定。
       controller.inertiaSpin = 0.25;
       controller.inertiaTranslate = 0.75;
       controller.inertiaZoom = 0.7;
