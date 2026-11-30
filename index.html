@@ -197,18 +197,11 @@
 
     <div class="body-picker">
       <label for="bodySelect">天体</label>
-      <select id="bodySelect" aria-label="表示する天体">
-        <option value="earth">地球</option>
-        <option value="moon">月</option>
-        <option value="mars">火星</option>
-        <option value="mercury">水星</option>
-        <option value="venus">金星</option>
-        <option value="jupiter">木星</option>
-        <option value="saturn">土星</option>
-        <option value="uranus">天王星</option>
-        <option value="neptune">海王星</option>
-        <option value="sun">太陽</option>
-      </select>
+     <select id="bodySelect" aria-label="表示する天体">
+  <option value="earth">地球</option>
+  <option value="moon">月</option>
+  <option value="mars">火星</option>
+</select>
     </div>
 
     <form id="searchForm" class="search-form" role="search">
@@ -240,58 +233,23 @@
   <script>
     "use strict";
 
-    const BODIES = {
-      earth: {
-        name: "地球",
-        assetId: 2275207,
-        dataName: "Google Photorealistic 3D Tiles"
-      },
-      moon: {
-        name: "月",
-        assetId: 2684829,
-        dataName: "Cesium Moon 3D Tiles"
-      },
-      mars: {
-        name: "火星",
-        assetId: 3644333,
-        dataName: "Cesium Mars 3D Tiles"
-      },
-      mercury: {
-        name: "水星",
-        assetId: 6214878,
-        dataName: "mercury Mesh"
-      },
-      venus: {
-        name: "金星",
-        assetId: 6214874,
-        dataName: "venus Mesh"
-      },
-      jupiter: {
-        name: "木星",
-        assetId: 6214872,
-        dataName: "jupiter Mesh"
-      },
-      saturn: {
-        name: "土星",
-        assetId: 6214870,
-        dataName: "saturn Mesh"
-      },
-      uranus: {
-        name: "天王星",
-        assetId: 6214868,
-        dataName: "uranus Mesh"
-      },
-      neptune: {
-        name: "海王星",
-        assetId: 6214866,
-        dataName: "neptune Mesh"
-      },
-      sun: {
-        name: "太陽",
-        assetId: 6214860,
-        dataName: "sun Mesh"
-      }
-    };
+const BODIES = {
+  earth: {
+    name: "地球",
+    assetId: 2275207,
+    dataName: "Google Photorealistic 3D Tiles"
+  },
+  moon: {
+    name: "月",
+    assetId: 2684829,
+    dataName: "Cesium Moon 3D Tiles"
+  },
+  mars: {
+    name: "火星",
+    assetId: 3644333,
+    dataName: "Cesium Mars 3D Tiles"
+  }
+};
 
     const $ = (id) => document.getElementById(id);
 
