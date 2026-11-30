@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SPACE MAP - Flight Simulator</title>
+  <title>space-map</title>
   <link rel="icon" href="data:,">
 
   <link
@@ -87,12 +87,9 @@
       outline: none;
     }
 
-    button:disabled {
-      cursor: wait;
-      opacity: .6;
-    }
+    button:disabled { cursor: wait; opacity: .6; }
 
-    .search-form, .body-picker, .top-actions {
+    .search-form, .body-picker {
       display: flex;
       align-items: center;
       gap: 7px;
@@ -118,7 +115,8 @@
     }
 
     .top-actions {
-      flex-wrap: wrap;
+      display: flex;
+      gap: 7px;
       margin-left: auto;
     }
 
@@ -140,22 +138,6 @@
       white-space: pre-wrap;
     }
 
-    .flight-hud {
-      position: absolute;
-      z-index: 6;
-      top: 76px;
-      left: 12px;
-      padding: 10px 12px;
-      border: 1px solid var(--line);
-      border-radius: 9px;
-      color: var(--text);
-      background: var(--panel);
-      pointer-events: none;
-      white-space: pre-line;
-    }
-
-    .flight-hud[hidden], .panel[hidden] { display: none; }
-
     .panel {
       position: absolute;
       z-index: 8;
@@ -168,6 +150,8 @@
       background: var(--panel);
       box-shadow: 0 14px 45px rgba(0, 0, 0, .35);
     }
+
+    .panel[hidden] { display: none; }
 
     .panel-heading {
       display: flex;
@@ -202,7 +186,7 @@
       .search-form input { width: min(170px, 42vw); }
       .body-picker { flex-wrap: wrap; }
       .body-picker select { max-width: calc(100vw - 24px); }
-      .panel, .flight-hud { top: 125px; }
+      .panel { top: 125px; }
     }
   </style>
 </head>
@@ -230,8 +214,6 @@
     </form>
 
     <div class="top-actions">
-      <button type="button" id="flightButton">フライト開始</button>
-      <button type="button" id="mouseLockButton">マウス固定</button>
       <button type="button" id="homeButton">全体表示</button>
       <button type="button" id="infoButton">情報</button>
     </div>
@@ -239,11 +221,10 @@
 
   <div id="cesiumContainer" aria-label="天体の3D表示"></div>
   <div id="status" class="status" role="status">初期化中…</div>
-  <div id="flightHud" class="flight-hud" hidden></div>
 
   <aside id="infoPanel" class="panel" hidden>
     <div class="panel-heading">
-      <strong>情報・操作方法</strong>
+      <strong>情報</strong>
       <button type="button" id="closeInfo" aria-label="閉じる">×</button>
     </div>
     <div id="infoContent" class="subtle"></div>
@@ -256,23 +237,22 @@
       earth: {
         name: "地球",
         assetId: 2275207,
-        dataName: "Google Photorealistic 3D Tiles"
+        dataName: "Google Photorealistic 3D Tiles",
+        rotationPeriodSeconds: null
       },
       moon: {
         name: "月",
         assetId: 2684829,
-        dataName: "Cesium Moon 3D Tiles"
+        dataName: "Cesium Moon 3D Tiles",
+        rotationPeriodSeconds: 30
       },
       mars: {
         name: "火星",
         assetId: 3644333,
-        dataName: "Cesium Mars 3D Tiles"
+        dataName: "Cesium Mars 3D Tiles",
+        rotationPeriodSeconds: 20
       }
     };
-
-    const AIRCRAFT_ASSET_ID = 5977991;
-    const RESPAWN_HEIGHT = 550;
-    const COLLISION_RADIUS = 5;
 
     const $ = (id) => document.getElementById(id);
 
@@ -281,52 +261,7 @@
     let activeBody = "earth";
     let currentTileset = null;
     let tilesetGeneration = 0;
-    let aircraft = null;
-
-    let flightActive = false;
-    let isInvincible = false;
-    let lastFlightTick = 0;
-    let lastGroundSample = null;
-    let dragging = false;
-    let lastPointerX = 0;
-    let lastPointerY = 0;
-    let mouseLocked = false;
-    let cameraMode = 0;
-    let savedCameraInputs = true;
-
-    const keys = new Set();
-
-    const flight = {
-      longitude: Cesium.Math.toRadians(139.767),
-      latitude: Cesium.Math.toRadians(35.681),
-      height: 1200,
-      heading: 0,
-      pitch: 0,
-      speed: 90,
-      minSpeed: 20,
-      maxSpeed: 220
-    };
-
-    const cameraModes = [
-      {
-        name: "追尾",
-        heading: Math.PI,
-        pitch: Cesium.Math.toRadians(-18),
-        range: 140
-      },
-      {
-        name: "近距離",
-        heading: Math.PI,
-        pitch: Cesium.Math.toRadians(-8),
-        range: 55
-      },
-      {
-        name: "上空",
-        heading: 0,
-        pitch: Cesium.Math.toRadians(-65),
-        range: 260
-      }
-    ];
+    let rotationState = null;
 
     function setStatus(message) {
       $("status").textContent = message;
@@ -343,12 +278,13 @@
       const statusCode = error.statusCode || error.response?.status;
       if (statusCode) details.push(`HTTP: ${statusCode}`);
 
-      const responseMessage =
-        error.response?.data?.message ||
-        error.response?.body?.message ||
-        error.response?.statusText;
+      if (error.response?.statusText) {
+        details.push(`応答: ${error.response.statusText}`);
+      }
 
-      if (responseMessage) details.push(`応答: ${responseMessage}`);
+      if (error.cause?.message) {
+        details.push(`原因: ${error.cause.message}`);
+      }
 
       return details.length ? details.join(" / ") : String(error);
     }
@@ -381,97 +317,26 @@
         );
       }
 
-      // APIから受け取ったトークンをそのまま使用する。
-      // トークンをHTMLに埋め込んだり、加工したりしない。
       return data.token.trim();
     }
 
-    function renderInfo(state = "待機中") {
+    function renderInfo(state = "読み込み中") {
       const body = BODIES[activeBody];
+      const rotationText = body.rotationPeriodSeconds
+        ? `${body.rotationPeriodSeconds}秒で1回転（表示用）`
+        : "なし";
 
       $("infoContent").textContent =
         `天体: ${body.name}\n` +
         `3D Tiles Asset ID: ${body.assetId}\n` +
-        `機体 Asset ID: ${AIRCRAFT_ASSET_ID}\n` +
-        `状態: ${state}\n\n` +
-        "W: 加速 / S: 減速\n" +
-        "Q: 上昇 / E: 下降\n" +
-        "A: 左旋回 / D: 右旋回\n" +
-        "R: 現在地の地表から約550mへ復帰\n" +
-        "K: カメラ切替\n" +
-        "Shift: マウス固定／解除\n" +
-        "固定解除中は画面をドラッグして操縦";
-    }
-
-    function getAircraftPosition() {
-      return Cesium.Cartesian3.fromRadians(
-        flight.longitude,
-        flight.latitude,
-        flight.height
-      );
-    }
-
-    function updateAircraftEntity() {
-      if (!aircraft) return;
-
-      const position = getAircraftPosition();
-
-      aircraft.position = position;
-      aircraft.orientation =
-        Cesium.Transforms.headingPitchRollQuaternion(
-          position,
-          new Cesium.HeadingPitchRoll(
-            flight.heading,
-            flight.pitch,
-            0
-          )
-        );
-    }
-
-    async function loadAircraft() {
-      if (aircraft) {
-        viewer.entities.remove(aircraft);
-        aircraft = null;
-      }
-
-      try {
-        const resource =
-          await Cesium.IonResource.fromAssetId(AIRCRAFT_ASSET_ID);
-
-        if (!viewer || viewer.isDestroyed()) return;
-
-        aircraft = viewer.entities.add({
-          position: getAircraftPosition(),
-          orientation:
-            Cesium.Transforms.headingPitchRollQuaternion(
-              getAircraftPosition(),
-              new Cesium.HeadingPitchRoll(
-                flight.heading,
-                flight.pitch,
-                0
-              )
-            ),
-          model: {
-            uri: resource,
-            scale: 1,
-            minimumPixelSize: 48
-          },
-          show: activeBody === "earth"
-        });
-
-        updateAircraftEntity();
-        setStatus("機体を読み込みました。「フライト開始」を押してください。");
-      } catch (error) {
-        console.error("機体モデルの読み込みエラー:", error);
-        setStatus(
-          `機体を読み込めません。\nAsset ID: ${AIRCRAFT_ASSET_ID}\n` +
-          `${getErrorDetails(error)}\n` +
-          "Cesium ionのトークンとAssetへのアクセス権を確認してください。"
-        );
-      }
+        `データ: ${body.dataName}\n` +
+        `表示用回転: ${rotationText}\n` +
+        `状態: ${state}`;
     }
 
     function removeCurrentTileset() {
+      rotationState = null;
+
       if (!viewer || !currentTileset) return;
 
       try {
@@ -479,18 +344,33 @@
           viewer.scene.primitives.remove(currentTileset);
         }
       } catch (error) {
-        console.warn("前のTilesetを削除できませんでした:", error);
+        console.warn("前の3D Tilesを削除できませんでした:", error);
       }
 
       currentTileset = null;
     }
 
+    function showEarthView() {
+      if (!viewer) return;
+
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(0, 0, 18000000),
+        orientation: {
+          heading: 0,
+          pitch: Cesium.Math.toRadians(-90),
+          roll: 0
+        },
+        duration: 1.2
+      });
+    }
+
     function focusTileset(tileset) {
-      if (!viewer || !tileset?.boundingSphere) return false;
+      if (!viewer || !tileset) return false;
 
       const sphere = tileset.boundingSphere;
 
       if (
+        !sphere ||
         !sphere.center ||
         !Number.isFinite(sphere.radius) ||
         sphere.radius <= 0
@@ -498,16 +378,112 @@
         return false;
       }
 
+      const range = Math.max(sphere.radius * 2.8, 1000);
+
       viewer.camera.flyToBoundingSphere(sphere, {
-        duration: 1.2,
+        duration: 1.4,
         offset: new Cesium.HeadingPitchRange(
           0,
           Cesium.Math.toRadians(-25),
-          Math.max(sphere.radius * 2.8, 1000)
+          range
         )
       });
 
       return true;
+    }
+
+    function startRotation(tileset, bodyKey) {
+      const body = BODIES[bodyKey];
+
+      if (!body.rotationPeriodSeconds) {
+        rotationState = null;
+        return;
+      }
+
+      const sphere = tileset.boundingSphere;
+
+      if (
+        !sphere ||
+        !sphere.center ||
+        !Number.isFinite(sphere.radius) ||
+        sphere.radius <= 0
+      ) {
+        console.warn(`${body.name}の回転中心を取得できませんでした。`);
+        rotationState = null;
+        return;
+      }
+
+      rotationState = {
+        tileset,
+        center: Cesium.Cartesian3.clone(sphere.center),
+        baseModelMatrix: Cesium.Matrix4.clone(
+          tileset.modelMatrix,
+          new Cesium.Matrix4()
+        ),
+        periodSeconds: body.rotationPeriodSeconds,
+        startedAt: performance.now()
+      };
+    }
+
+    function updateRotation() {
+      if (!viewer || !rotationState || !currentTileset) return;
+      if (rotationState.tileset !== currentTileset) return;
+
+      const state = rotationState;
+      const elapsedSeconds = (performance.now() - state.startedAt) / 1000;
+      const angle =
+        (elapsedSeconds / state.periodSeconds) * Cesium.Math.TWO_PI;
+
+      const center = state.center;
+      const negativeCenter = Cesium.Cartesian3.negate(
+        center,
+        new Cesium.Cartesian3()
+      );
+
+      const toOrigin = Cesium.Matrix4.fromTranslation(
+        negativeCenter,
+        new Cesium.Matrix4()
+      );
+
+      const rotation = Cesium.Matrix4.fromRotationTranslation(
+        Cesium.Matrix3.fromRotationZ(angle),
+        Cesium.Cartesian3.ZERO,
+        new Cesium.Matrix4()
+      );
+
+      const fromOrigin = Cesium.Matrix4.fromTranslation(
+        center,
+        new Cesium.Matrix4()
+      );
+
+      const rotationAroundCenter = Cesium.Matrix4.multiply(
+        fromOrigin,
+        Cesium.Matrix4.multiply(
+          rotation,
+          toOrigin,
+          new Cesium.Matrix4()
+        ),
+        new Cesium.Matrix4()
+      );
+
+      currentTileset.modelMatrix = Cesium.Matrix4.multiply(
+        rotationAroundCenter,
+        state.baseModelMatrix,
+        new Cesium.Matrix4()
+      );
+    }
+
+    function goHome() {
+      if (!viewer) return;
+
+      if (activeBody === "earth") {
+        showEarthView();
+        return;
+      }
+
+      if (currentTileset && focusTileset(currentTileset)) return;
+
+      setStatus("表示できる3D Tilesがありません。読み込み状態を確認してください。");
     }
 
     async function loadActiveTileset() {
@@ -516,493 +492,182 @@
       const requestId = ++tilesetGeneration;
       const bodyKey = activeBody;
       const body = BODIES[bodyKey];
+      const isEarth = bodyKey === "earth";
 
       removeCurrentTileset();
 
+      // 新しい天体の読み込み中は地球を表示したままにする。
       viewer.scene.globe.show = true;
       viewer.scene.skyAtmosphere.show = true;
-
-      if (aircraft) aircraft.show = bodyKey === "earth";
 
       setStatus(`${body.dataName}を読み込み中…`);
       renderInfo("3Dデータ読み込み中");
 
       try {
-        const tileset =
-          await Cesium.Cesium3DTileset.fromIonAssetId(body.assetId);
+        const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(
+          body.assetId
+        );
 
-        // 読み込み中に別の天体へ切り替わった場合、古い結果を破棄する。
+        // 読み込み中に別の天体へ切り替わった場合は古い結果を破棄。
         if (requestId !== tilesetGeneration) {
-          if (!tileset.isDestroyed()) tileset.destroy();
+          if (!tileset.isDestroyed()) {
+            tileset.destroy();
+          }
           return;
         }
 
+        tileset.show = true;
         tileset.maximumScreenSpaceError = 8;
+
+        if (tileset.tileFailed) {
+          tileset.tileFailed.addEventListener((event) => {
+            console.error(
+              `${body.dataName}のタイル読み込み失敗:`,
+              event
+            );
+          });
+        }
+
         viewer.scene.primitives.add(tileset);
         currentTileset = tileset;
 
-        if (bodyKey === "earth") {
+        if (isEarth) {
           viewer.scene.globe.show = true;
           viewer.scene.skyAtmosphere.show = true;
-
-          if (flightActive) {
-            followAircraft();
-          } else {
-            viewer.camera.flyTo({
-              destination: Cesium.Cartesian3.fromDegrees(
-                139.767,
-                35.681,
-                18000
-              ),
-              duration: 1.2
-            });
-          }
+          rotationState = null;
+          showEarthView();
+          setStatus(`${body.dataName}を表示しています。`);
         } else {
-          stopFlight();
           viewer.scene.globe.show = false;
           viewer.scene.skyAtmosphere.show = false;
-          focusTileset(tileset);
+
+          startRotation(tileset, bodyKey);
+
+          if (focusTileset(tileset)) {
+            setStatus(
+              `${body.name}を表示しています。${body.rotationPeriodSeconds}秒で1回転します。`
+            );
+          } else {
+            setStatus(
+              `${body.name}のTilesetは読み込めましたが、表示範囲を取得できません。`
+            );
+          }
         }
 
         viewer.scene.requestRender();
-        setStatus(`${body.name}を表示しています。`);
-        renderInfo(flightActive ? "飛行中" : "読み込み完了");
+        renderInfo("3Dデータの読み込み完了");
       } catch (error) {
         if (requestId !== tilesetGeneration) return;
 
-        console.error(`${body.dataName}の読み込みエラー:`, error);
+        console.error(
+          `${body.dataName}の読み込みエラー。Asset ID: ${body.assetId}`,
+          error
+        );
 
+        // 読み込み失敗時は地球を表示して黒画面を避ける。
         viewer.scene.globe.show = true;
         viewer.scene.skyAtmosphere.show = true;
+        rotationState = null;
 
+        const details = getErrorDetails(error);
         const authHint = looksLikeAuthError(error)
-          ? "\nCesium ionのトークンが無効か、Assetへのアクセス権がありません。"
+          ? "\nCesium ionトークンが無効、期限切れ、またはAssetへのアクセス権がありません。"
           : "";
 
         setStatus(
           `${body.dataName}を読み込めません。\n` +
           `Asset ID: ${body.assetId}\n` +
-          `${getErrorDetails(error)}${authHint}`
+          `${details}${authHint}\n` +
+          "Cesium ionのトークンとAssetの利用権限を確認してください。"
         );
-        renderInfo("読み込み失敗");
+
+        renderInfo(`3Dデータ読み込み失敗: ${details}`);
       }
     }
 
-    function startFlight() {
-      if (activeBody !== "earth") {
-        setStatus("フライト操作は地球を選択しているときに使えます。");
+    async function switchBody(bodyKey) {
+      if (
+        !Object.prototype.hasOwnProperty.call(BODIES, bodyKey) ||
+        !viewer
+      ) {
         return;
       }
 
-      if (!aircraft) {
-        setStatus(
-          "機体モデルを読み込み中です。完了してからもう一度押してください。"
-        );
+      activeBody = bodyKey;
+      $("bodySelect").value = bodyKey;
+      await loadActiveTileset();
+    }
+
+    async function searchLocation(event) {
+      event.preventDefault();
+
+      const query = $("searchInput").value.trim();
+
+      if (!query) {
+        setStatus("検索する場所を入力してください。");
         return;
       }
 
-      flightActive = true;
-      lastFlightTick = 0;
-
-      viewer.scene.screenSpaceCameraController.enableInputs = false;
-      $("flightButton").textContent = "フライト終了";
-
-      updateAircraftEntity();
-      followAircraft();
-      updateHud();
-
-      setStatus("フライト開始。WASD・Q/Eで操作できます。");
-      renderInfo("飛行中");
-    }
-
-    function stopFlight() {
-      flightActive = false;
-      dragging = false;
-      keys.clear();
-
-      if (viewer && !viewer.isDestroyed()) {
-        viewer.scene.screenSpaceCameraController.enableInputs =
-          savedCameraInputs;
-        viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+      if (!ionGeocoder) {
+        setStatus("場所検索を初期化できていません。");
+        return;
       }
 
-      $("flightButton").textContent = "フライト開始";
-      updateHud();
-      renderInfo("待機中");
-    }
-
-    function sampleGroundHeight() {
-      if (!viewer || activeBody !== "earth") return undefined;
-      if (typeof viewer.scene.sampleHeight !== "function") return undefined;
-
-      const cartographic = new Cesium.Cartographic(
-        flight.longitude,
-        flight.latitude,
-        flight.height
-      );
+      $("searchButton").disabled = true;
+      setStatus(`「${query}」を検索中…`);
 
       try {
-        return viewer.scene.sampleHeight(
-          cartographic,
-          aircraft ? [aircraft] : []
-        );
-      } catch (error) {
-        console.warn("地面の高さを取得できませんでした:", error);
-        return undefined;
-      }
-    }
+        const results = await ionGeocoder.geocode(query);
 
-    function restartAtCurrentLocation() {
-      if (!aircraft || activeBody !== "earth") return;
-
-      const sampledHeight = sampleGroundHeight();
-      const groundHeight = Number.isFinite(sampledHeight)
-        ? sampledHeight
-        : Number.isFinite(lastGroundSample)
-          ? lastGroundSample
-          : 0;
-
-      lastGroundSample = groundHeight;
-      flight.height = groundHeight + RESPAWN_HEIGHT;
-      flight.pitch = 0;
-      flight.speed = Math.max(flight.speed, 70);
-
-      updateAircraftEntity();
-
-      isInvincible = true;
-      setTimeout(() => {
-        isInvincible = false;
-      }, 2500);
-
-      setStatus(
-        `現在地の地表から約${RESPAWN_HEIGHT}m上空に復帰しました。`
-      );
-
-      if (flightActive) followAircraft();
-    }
-
-    function followAircraft() {
-      if (!flightActive || !viewer || activeBody !== "earth") return;
-
-      const target = getAircraftPosition();
-      const mode = cameraModes[cameraMode];
-
-      viewer.camera.lookAt(
-        target,
-        new Cesium.HeadingPitchRange(
-          flight.heading + mode.heading,
-          mode.pitch,
-          mode.range
-        )
-      );
-    }
-
-    function updateHud() {
-      if (!flightActive || activeBody !== "earth") {
-        $("flightHud").hidden = true;
-        return;
-      }
-
-      $("flightHud").hidden = false;
-      $("flightHud").textContent =
-        `速度: ${flight.speed.toFixed(0)} m/s\n` +
-        `高度: ${flight.height.toFixed(0)} m\n` +
-        `カメラ: ${cameraModes[cameraMode].name}\n` +
-        "W/S 速度　Q/E 高度　A/D 旋回\n" +
-        "R 復帰　K カメラ　Shift マウス固定";
-    }
-
-    function updateFlight() {
-      if (!flightActive || !aircraft || activeBody !== "earth") return;
-
-      const now = performance.now();
-      let dt = lastFlightTick ? (now - lastFlightTick) / 1000 : 0;
-      lastFlightTick = now;
-
-      // タブ復帰時などに機体が飛び過ぎないよう時間差を制限する。
-      dt = Math.max(0, Math.min(dt, 0.05));
-      if (dt === 0) return;
-
-      if (keys.has("w")) flight.speed += 45 * dt;
-      if (keys.has("s")) flight.speed -= 45 * dt;
-
-      flight.speed = Cesium.Math.clamp(
-        flight.speed,
-        flight.minSpeed,
-        flight.maxSpeed
-      );
-
-      if (keys.has("a")) flight.heading -= 1.0 * dt;
-      if (keys.has("d")) flight.heading += 1.0 * dt;
-
-      if (keys.has("q")) flight.height += 80 * dt;
-      if (keys.has("e")) flight.height -= 80 * dt;
-
-      const distance = flight.speed * dt;
-      const earthRadiusAtLatitude = 6378137 + flight.height;
-
-      flight.latitude +=
-        Math.cos(flight.heading) *
-        distance /
-        earthRadiusAtLatitude;
-
-      const cosLatitude = Math.max(0.01, Math.cos(flight.latitude));
-
-      flight.longitude +=
-        Math.sin(flight.heading) *
-        distance /
-        (earthRadiusAtLatitude * cosLatitude);
-
-      flight.latitude = Cesium.Math.clamp(
-        flight.latitude,
-        Cesium.Math.toRadians(-89.9),
-        Cesium.Math.toRadians(89.9)
-      );
-
-      flight.height = Math.max(-100, flight.height);
-
-      updateAircraftEntity();
-
-      const groundHeight = sampleGroundHeight();
-
-      if (Number.isFinite(groundHeight)) {
-        lastGroundSample = groundHeight;
-
-        if (
-          !isInvincible &&
-          flight.height <= groundHeight + COLLISION_RADIUS
-        ) {
-          restartAtCurrentLocation();
-        }
-      } else if (!isInvincible && flight.height <= COLLISION_RADIUS) {
-        lastGroundSample = 0;
-        restartAtCurrentLocation();
-      }
-
-      followAircraft();
-      updateHud();
-    }
-
-    function applyPointerMovement(dx, dy) {
-      if (!flightActive) return;
-
-      flight.heading += dx * 0.003;
-      flight.pitch = Cesium.Math.clamp(
-        flight.pitch - dy * 0.0025,
-        Cesium.Math.toRadians(-55),
-        Cesium.Math.toRadians(55)
-      );
-
-      updateAircraftEntity();
-    }
-
-    async function toggleMouseLock() {
-      if (!viewer) return;
-
-      const canvas = viewer.canvas;
-
-      if (document.pointerLockElement === canvas) {
-        document.exitPointerLock();
-        return;
-      }
-
-      try {
-        await canvas.requestPointerLock();
-      } catch (error) {
-        setStatus(
-          "マウス固定に失敗しました。ブラウザーの設定を確認してください。"
-        );
-      }
-    }
-
-    function updateMouseLockButton() {
-      if (!viewer) return;
-
-      mouseLocked = document.pointerLockElement === viewer.canvas;
-      $("mouseLockButton").textContent =
-        mouseLocked ? "マウス固定を解除" : "マウス固定";
-    }
-
-    function setupControls() {
-      $("bodySelect").addEventListener("change", async (event) => {
-        activeBody = event.target.value;
-        await loadActiveTileset();
-      });
-
-      $("flightButton").addEventListener("click", () => {
-        if (flightActive) {
-          stopFlight();
-          setStatus("フライトを終了しました。");
-        } else {
-          startFlight();
-        }
-      });
-
-      $("mouseLockButton").addEventListener("click", toggleMouseLock);
-
-      $("homeButton").addEventListener("click", () => {
-        if (flightActive) {
-          followAircraft();
+        if (!results || results.length === 0) {
+          setStatus(`「${query}」の場所が見つかりませんでした。`);
           return;
         }
 
-        if (activeBody === "earth") {
-          viewer.camera.flyTo({
-            destination: Cesium.Cartesian3.fromDegrees(
-              139.767,
-              35.681,
-              18000
-            ),
-            duration: 1
-          });
-        } else {
-          focusTileset(currentTileset);
+        if (activeBody !== "earth") {
+          await switchBody("earth");
         }
+
+        const result = results[0];
+
+        if (result.destination) {
+          viewer.camera.flyTo({
+            destination: result.destination,
+            duration: 1.5
+          });
+        }
+
+        setStatus(`「${result.displayName || query}」を表示しています。`);
+      } catch (error) {
+        console.error("場所検索エラー:", error);
+        setStatus(`場所を検索できません。\n${getErrorDetails(error)}`);
+      } finally {
+        $("searchButton").disabled = false;
+      }
+    }
+
+    function setupControls() {
+      $("bodySelect").addEventListener("change", (event) => {
+        switchBody(event.target.value);
       });
+
+      $("searchForm").addEventListener("submit", searchLocation);
+      $("homeButton").addEventListener("click", goHome);
 
       $("infoButton").addEventListener("click", () => {
         $("infoPanel").hidden = !$("infoPanel").hidden;
-        renderInfo(flightActive ? "飛行中" : "待機中");
+        renderInfo();
       });
 
       $("closeInfo").addEventListener("click", () => {
         $("infoPanel").hidden = true;
       });
-
-      $("searchForm").addEventListener("submit", async (event) => {
-        event.preventDefault();
-
-        const query = $("searchInput").value.trim();
-
-        if (!query) {
-          setStatus("検索する場所を入力してください。");
-          return;
-        }
-
-        try {
-          const results = await ionGeocoder.geocode(query);
-
-          if (!results || results.length === 0) {
-            setStatus(`「${query}」の場所が見つかりませんでした。`);
-            return;
-          }
-
-          if (activeBody !== "earth") {
-            activeBody = "earth";
-            $("bodySelect").value = "earth";
-            await loadActiveTileset();
-          }
-
-          if (results[0].destination) {
-            viewer.camera.flyTo({
-              destination: results[0].destination,
-              duration: 1.5
-            });
-          }
-
-          setStatus(
-            `「${results[0].displayName || query}」を表示しています。`
-          );
-        } catch (error) {
-          console.error("場所検索エラー:", error);
-          setStatus(`場所を検索できません。\n${getErrorDetails(error)}`);
-        }
-      });
-
-      window.addEventListener("keydown", (event) => {
-        if (event.key === "Shift") {
-          if (!event.repeat) toggleMouseLock();
-          return;
-        }
-
-        const key = event.key.toLowerCase();
-
-        if (["w", "a", "s", "d", "q", "e", "r", "k"].includes(key)) {
-          event.preventDefault();
-        }
-
-        if (key === "r" && !event.repeat) {
-          restartAtCurrentLocation();
-          return;
-        }
-
-        if (key === "k" && !event.repeat) {
-          cameraMode = (cameraMode + 1) % cameraModes.length;
-          followAircraft();
-          updateHud();
-          setStatus(
-            `カメラを「${cameraModes[cameraMode].name}」に切り替えました。`
-          );
-          return;
-        }
-
-        keys.add(key);
-      });
-
-      window.addEventListener("keyup", (event) => {
-        keys.delete(event.key.toLowerCase());
-      });
-
-      window.addEventListener("blur", () => {
-        keys.clear();
-        dragging = false;
-      });
-
-      /*
-       * アプリ側から setPointerCapture() を呼ばないようにする。
-       * ポインター移動・終了は window で受け取るため、
-       * canvas外へポインターが移動してもドラッグ状態を解除できる。
-       */
-      viewer.canvas.addEventListener("pointerdown", (event) => {
-        if (!flightActive || mouseLocked || event.button !== 0) return;
-
-        dragging = true;
-        lastPointerX = event.clientX;
-        lastPointerY = event.clientY;
-      });
-
-      window.addEventListener("pointermove", (event) => {
-        if (!flightActive) return;
-
-        if (
-          mouseLocked &&
-          document.pointerLockElement === viewer.canvas
-        ) {
-          applyPointerMovement(event.movementX, event.movementY);
-          return;
-        }
-
-        if (!dragging) return;
-
-        const dx = event.clientX - lastPointerX;
-        const dy = event.clientY - lastPointerY;
-
-        lastPointerX = event.clientX;
-        lastPointerY = event.clientY;
-
-        applyPointerMovement(dx, dy);
-      });
-
-      window.addEventListener("pointerup", () => {
-        dragging = false;
-      });
-
-      window.addEventListener("pointercancel", () => {
-        dragging = false;
-      });
-
-      document.addEventListener(
-        "pointerlockchange",
-        updateMouseLockButton
-      );
-
-      viewer.scene.preRender.addEventListener(updateFlight);
     }
 
     async function start() {
       if (!window.Cesium) {
         setStatus(
-          "CesiumJSを読み込めません。ネット接続と配信URLを確認してください。"
+          "CesiumJSを読み込めません。ネット接続とCesiumJSの配信URLを確認してください。"
         );
         return;
       }
@@ -1033,33 +698,41 @@
           navigationHelpButton: false,
           fullscreenButton: false,
           infoBox: false,
-          selectionIndicator: false
+          selectionIndicator: false,
+          useBrowserRecommendedResolution: true
         });
 
         ionGeocoder = new Cesium.IonGeocoderService({
           scene: viewer.scene
         });
-
-        savedCameraInputs =
-          viewer.scene.screenSpaceCameraController.enableInputs;
-
-        viewer.scene.globe.show = true;
-        viewer.scene.globe.baseColor =
-          Cesium.Color.fromCssColorString("#101722");
-        viewer.scene.backgroundColor = Cesium.Color.BLACK;
-
-        setupControls();
-        renderInfo();
-
-        await loadActiveTileset();
-        await loadAircraft();
-        updateHud();
       } catch (error) {
         console.error("Cesium初期化エラー:", error);
         setStatus(
           `Cesiumを初期化できませんでした。\n${getErrorDetails(error)}`
         );
+        return;
       }
+
+      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1);
+
+      viewer.scene.globe.show = true;
+      viewer.scene.globe.baseColor =
+        Cesium.Color.fromCssColorString("#101722");
+      viewer.scene.backgroundColor = Cesium.Color.BLACK;
+
+      const controller = viewer.scene.screenSpaceCameraController;
+      controller.enableCollisionDetection = false;
+      controller.maximumMovementRatio = 0.2;
+      controller.inertiaSpin = 0.25;
+      controller.inertiaTranslate = 0.75;
+      controller.inertiaZoom = 0.7;
+
+      // 月・火星の表示用自転を毎フレーム更新する。
+      viewer.clock.onTick.addEventListener(updateRotation);
+
+      setupControls();
+      showEarthView();
+      await loadActiveTileset();
     }
 
     start();
