@@ -87,7 +87,10 @@
       outline: none;
     }
 
-    button:disabled { cursor: wait; opacity: .6; }
+    button:disabled {
+      cursor: wait;
+      opacity: .6;
+    }
 
     .search-form, .body-picker, .top-actions {
       display: flex;
@@ -278,8 +281,6 @@
     let activeBody = "earth";
     let currentTileset = null;
     let tilesetGeneration = 0;
-
-    // Entityとして機体を持つことで、sampleHeightの対象から除外できます。
     let aircraft = null;
 
     let flightActive = false;
@@ -342,9 +343,12 @@
       const statusCode = error.statusCode || error.response?.status;
       if (statusCode) details.push(`HTTP: ${statusCode}`);
 
-      if (error.response?.statusText) {
-        details.push(`応答: ${error.response.statusText}`);
-      }
+      const responseMessage =
+        error.response?.data?.message ||
+        error.response?.body?.message ||
+        error.response?.statusText;
+
+      if (responseMessage) details.push(`応答: ${responseMessage}`);
 
       return details.length ? details.join(" / ") : String(error);
     }
@@ -377,6 +381,8 @@
         );
       }
 
+      // APIから受け取ったトークンをそのまま使用する。
+      // トークンをHTMLに埋め込んだり、加工したりしない。
       return data.token.trim();
     }
 
@@ -460,7 +466,7 @@
         setStatus(
           `機体を読み込めません。\nAsset ID: ${AIRCRAFT_ASSET_ID}\n` +
           `${getErrorDetails(error)}\n` +
-          "Cesium ionトークンとAssetへのアクセス権を確認してください。"
+          "Cesium ionのトークンとAssetへのアクセス権を確認してください。"
         );
       }
     }
@@ -525,6 +531,7 @@
         const tileset =
           await Cesium.Cesium3DTileset.fromIonAssetId(body.assetId);
 
+        // 読み込み中に別の天体へ切り替わった場合、古い結果を破棄する。
         if (requestId !== tilesetGeneration) {
           if (!tileset.isDestroyed()) tileset.destroy();
           return;
@@ -569,7 +576,7 @@
         viewer.scene.skyAtmosphere.show = true;
 
         const authHint = looksLikeAuthError(error)
-          ? "\nCesium ionトークンが無効、またはAssetへのアクセス権がありません。"
+          ? "\nCesium ionのトークンが無効か、Assetへのアクセス権がありません。"
           : "";
 
         setStatus(
@@ -598,8 +605,6 @@
       lastFlightTick = 0;
 
       viewer.scene.screenSpaceCameraController.enableInputs = false;
-
-      // 開始ボタンを終了ボタン表示に切り替える
       $("flightButton").textContent = "フライト終了";
 
       updateAircraftEntity();
@@ -621,9 +626,7 @@
         viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
       }
 
-      // 終了後は開始ボタンに戻す
       $("flightButton").textContent = "フライト開始";
-
       updateHud();
       renderInfo("待機中");
     }
@@ -716,7 +719,7 @@
       let dt = lastFlightTick ? (now - lastFlightTick) / 1000 : 0;
       lastFlightTick = now;
 
-      // タブ復帰後などに機体が飛び過ぎないよう時間差を制限
+      // タブ復帰時などに機体が飛び過ぎないよう時間差を制限する。
       dt = Math.max(0, Math.min(dt, 0.05));
       if (dt === 0) return;
 
@@ -772,7 +775,6 @@
           restartAtCurrentLocation();
         }
       } else if (!isInvincible && flight.height <= COLLISION_RADIUS) {
-        // 地面タイルがない場所では高度0付近を簡易的に地表とみなす
         lastGroundSample = 0;
         restartAtCurrentLocation();
       }
@@ -814,7 +816,9 @@
     }
 
     function updateMouseLockButton() {
-      mouseLocked = document.pointerLockElement === viewer?.canvas;
+      if (!viewer) return;
+
+      mouseLocked = document.pointerLockElement === viewer.canvas;
       $("mouseLockButton").textContent =
         mouseLocked ? "マウス固定を解除" : "マウス固定";
     }
@@ -944,19 +948,20 @@
         dragging = false;
       });
 
+      /*
+       * アプリ側から setPointerCapture() を呼ばないようにする。
+       * ポインター移動・終了は window で受け取るため、
+       * canvas外へポインターが移動してもドラッグ状態を解除できる。
+       */
       viewer.canvas.addEventListener("pointerdown", (event) => {
         if (!flightActive || mouseLocked || event.button !== 0) return;
 
         dragging = true;
         lastPointerX = event.clientX;
         lastPointerY = event.clientY;
-
-        if (viewer.canvas.setPointerCapture) {
-          viewer.canvas.setPointerCapture(event.pointerId);
-        }
       });
 
-      viewer.canvas.addEventListener("pointermove", (event) => {
+      window.addEventListener("pointermove", (event) => {
         if (!flightActive) return;
 
         if (
@@ -978,11 +983,11 @@
         applyPointerMovement(dx, dy);
       });
 
-      viewer.canvas.addEventListener("pointerup", () => {
+      window.addEventListener("pointerup", () => {
         dragging = false;
       });
 
-      viewer.canvas.addEventListener("pointercancel", () => {
+      window.addEventListener("pointercancel", () => {
         dragging = false;
       });
 
