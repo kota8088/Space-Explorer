@@ -330,7 +330,9 @@
   <div id="reticle" aria-hidden="true"></div>
 
   <div id="flightHelp">
-    右クリックのドラッグ：視点操作（機体は移動しません）<br>
+    画面をクリック：カーソルを固定して視点操作（Escで解除）<br>
+    マウス移動：視点操作<br>
+    右クリックのドラッグ：視点操作<br>
     W / S：加速・減速<br>
     ← / → または A / D：視点を左右に向ける<br>
     ↑ / ↓：視点を上下に向ける<br>
@@ -538,7 +540,6 @@
         viewer.camera.positionWC
       );
 
-      // 地表付近なら現在地から、地球全体表示中なら東京上空から開始。
       let longitude = Cesium.Math.toRadians(139.76);
       let latitude = Cesium.Math.toRadians(35.68);
       let altitude = 12000;
@@ -579,7 +580,7 @@
       $("flightSpeed").textContent = Math.round(flightSpeed).toLocaleString();
 
       lastFlightFrameTime = performance.now();
-      setStatus("フライト中です。右クリックをドラッグすると視点を操作できます。");
+      setStatus("フライト中です。元のマウス操作または右ドラッグで視点を操作できます。");
     }
 
     function stopFlight({ returnToSurface = true } = {}) {
@@ -614,6 +615,10 @@
 
       if (viewer) {
         viewer.scene.screenSpaceCameraController.enableInputs = true;
+      }
+
+      if (document.pointerLockElement === viewer?.canvas) {
+        document.exitPointerLock();
       }
 
       $("flightHud").classList.remove("visible");
@@ -838,17 +843,35 @@
       let rightDragging = false;
       let activePointerId = null;
 
-      // 右クリック時のブラウザー標準メニューを表示しない。
-      canvas.addEventListener("contextmenu", (event) => {
-        event.preventDefault();
+      // 元のカーソル操作：画面クリックでポインターロックを開始する。
+      canvas.addEventListener("click", async () => {
+        if (!flightMode || document.pointerLockElement === canvas) return;
+
+        try {
+          await canvas.requestPointerLock();
+        } catch (error) {
+          console.warn("ポインターロックを開始できませんでした:", error);
+          $("flightState").textContent = "クリックして視点操作";
+        }
       });
 
+      // 右クリック時のブラウザー標準メニューを表示しない。
+      canvas.addEventListener("contextmenu", (event) => {
+        if (flightMode) event.preventDefault();
+      });
+
+      // 右クリックドラッグでも視点だけを操作できるようにする。
       canvas.addEventListener("pointerdown", (event) => {
         if (!flightMode || event.button !== 2) return;
 
         rightDragging = true;
         activePointerId = event.pointerId;
-        canvas.setPointerCapture(event.pointerId);
+
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch (error) {
+          // ポインターキャプチャに対応しない環境でもドラッグを継続する。
+        }
 
         event.preventDefault();
         $("flightState").textContent = "視点操作中";
@@ -858,12 +881,12 @@
         if (
           !flightMode ||
           !rightDragging ||
-          event.pointerId !== activePointerId
+          event.pointerId !== activePointerId ||
+          document.pointerLockElement === canvas
         ) {
           return;
         }
 
-        // カメラの向きだけを変更し、位置や速度は変更しない。
         viewer.camera.lookRight(event.movementX * mouseSensitivity);
         viewer.camera.lookUp(-event.movementY * mouseSensitivity);
       });
@@ -880,13 +903,51 @@
         activePointerId = null;
 
         if (flightMode) {
-          $("flightState").textContent = "飛行中";
+          $("flightState").textContent =
+            document.pointerLockElement === canvas
+              ? "マウス視点操作中"
+              : "飛行中";
         }
       }
 
       canvas.addEventListener("pointerup", stopRightDrag);
       canvas.addEventListener("pointercancel", stopRightDrag);
       canvas.addEventListener("lostpointercapture", stopRightDrag);
+
+      // 元のポインターロック中のマウス操作を維持する。
+      document.addEventListener("mousemove", (event) => {
+        if (
+          !flightMode ||
+          document.pointerLockElement !== canvas
+        ) {
+          return;
+        }
+
+        viewer.camera.lookRight(event.movementX * mouseSensitivity);
+        viewer.camera.lookUp(-event.movementY * mouseSensitivity);
+      });
+
+      document.addEventListener("pointerlockchange", () => {
+        if (!flightMode) return;
+
+        const locked = document.pointerLockElement === canvas;
+
+        $("flightState").textContent = locked
+          ? "マウス視点操作中"
+          : rightDragging
+            ? "視点操作中"
+            : "画面クリックで視点操作";
+
+        if (!locked) {
+          pressedKeys.clear();
+        }
+      });
+
+      document.addEventListener("pointerlockerror", () => {
+        if (flightMode) {
+          $("flightState").textContent = "マウス操作を開始できません";
+        }
+      });
 
       window.addEventListener("keydown", (event) => {
         if (!flightMode) return;
@@ -931,7 +992,7 @@
       const amount = 1 - Math.exp(-ROLL_LEVELING_SPEED * deltaSeconds);
       const correctedRoll = roll * (1 - amount);
 
-      // 位置と視線方向を保ちながら、ロールだけを徐々に0へ戻す。
+      // カメラ位置と視線方向を保ちながら、ロールだけを徐々に水平へ戻す。
       camera.setView({
         destination: camera.positionWC,
         orientation: {
@@ -970,7 +1031,7 @@
       const turnRate = Cesium.Math.toRadians(55) * deltaSeconds;
       const pitchRate = Cesium.Math.toRadians(40) * deltaSeconds;
 
-      // キー操作は視点を動かす。機体の進行方向も視点に追従する。
+      // キー操作で視点を動かす。進行方向も視点に追従する。
       if (pressedKeys.has("a") || pressedKeys.has("arrowleft")) {
         camera.lookRight(-turnRate);
       }
@@ -997,10 +1058,10 @@
         camera.lookUp(targetPitch - camera.pitch);
       }
 
-      // カメラが傾いた場合、ロールを徐々に水平へ補正する。
+      // 傾いた視点を徐々に水平へ補正する。
       levelCameraRoll(deltaSeconds);
 
-      // 視点の向いている方向へ移動する。
+      // カメラの向いている方向へ進む。
       camera.moveForward(flightSpeed * deltaSeconds);
 
       const cartographic = Cesium.Cartographic.fromCartesian(
