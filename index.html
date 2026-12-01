@@ -336,7 +336,9 @@
     右クリックのドラッグ：視点操作<br>
     W / S：加速・減速<br>
     ← / → または A / D：左右に向く<br>
-    ↑ / ↓：上下に向く（接地後は機首を上げてWで再離陸）<br>
+    ↑ / ↓：上下に向く<br>
+    接地後：地面に沿って移動<br>
+    機首を上げてW：再離陸<br>
     Shift：通常モードでブースト<br>
     C：ロケットモード切り替え<br>
     R：飛行開始地点に戻る
@@ -382,6 +384,7 @@
     // フライト機能（地球のみ）
     let flightMode = false;
     let rocketMode = false;
+    let grounded = false;
     let flightSpeed = 350;
     let flightStartPosition = null;
     let freeLookHeld = false;
@@ -392,12 +395,13 @@
     const BOOST_MAX_SPEED = 30000;
 
     // ロケットモードはゲーム内の簡易シミュレーションです。
-    const ROCKET_MODE_MAX_SPEED = 1_000_000; // 1,000 km/s
-    const ROCKET_MODE_ACCELERATION = 20_000; // m/s²
+    const ROCKET_MODE_MAX_SPEED = 1_000_000;
+    const ROCKET_MODE_ACCELERATION = 20_000;
 
     const MAX_CAMERA_PITCH = Cesium.Math.toRadians(90);
     const ROLL_LEVELING_SPEED = 3.5;
     const GROUND_CLEARANCE = 1.5;
+    const TAKEOFF_PITCH = Cesium.Math.toRadians(8);
 
     let lastFrameTime = performance.now();
 
@@ -584,6 +588,7 @@
       flightSpeed = 350;
       flightMode = true;
       rocketMode = false;
+      grounded = false;
       freeLookHeld = false;
       pressedKeys.clear();
 
@@ -608,9 +613,7 @@
       $("flightSpeed").textContent = formatFlightSpeed();
 
       lastFrameTime = performance.now();
-      setStatus(
-        "地球でフライト中です。地表に接地すると停止します。"
-      );
+      setStatus("地球でフライト中です。接地後は地表に沿って移動します。");
     }
 
     function stopFlight({ returnToSurface = true } = {}) {
@@ -642,6 +645,7 @@
 
       flightMode = false;
       rocketMode = false;
+      grounded = false;
       freeLookHeld = false;
       pressedKeys.clear();
 
@@ -672,6 +676,7 @@
 
       flightSpeed = 350;
       rocketMode = false;
+      grounded = false;
       pressedKeys.clear();
       freeLookHeld = false;
 
@@ -695,7 +700,6 @@
       const camera = viewer.camera;
       camera.lookUp(delta);
 
-      // 中ボタンを押していない間は上下±90度に制限
       if (!freeLookHeld) {
         const pitch = Cesium.Math.clamp(
           camera.pitch,
@@ -737,70 +741,175 @@
       });
     }
 
-    // 地形・読み込み済み3D Tilesへの簡易衝突判定。
-    // 地形データを取得できない場所では楕円体面（高度0m）を使います。
-    function resolveGroundCollision() {
-      if (!viewer || activeBody !== "earth") {
-        return { contact: false, collided: false };
-      }
-
-      const camera = viewer.camera;
-      const ellipsoid = Cesium.Ellipsoid.WGS84;
-      const cartographic = Cesium.Cartographic.fromCartesian(
-        camera.positionWC,
-        ellipsoid
-      );
-
-      if (!cartographic) {
-        return { contact: false, collided: false };
-      }
-
-      let groundHeight = 0;
+    // 読み込み済み3D Tilesの高さを優先し、取得できない場合は
+    // 地形高、最後に楕円体面（高度0m）を使う。
+    function getGroundHeight(cartographic) {
+      let height;
 
       try {
-        const sampledHeight = viewer.scene.sampleHeight(
+        height = viewer.scene.sampleHeight(
           cartographic,
           undefined,
           0.5
         );
-
-        if (Number.isFinite(sampledHeight)) {
-          groundHeight = sampledHeight;
-        }
       } catch (error) {
-        // 高さを取得できない場合は楕円体面を基準にする
+        // Tilesの高さを取得できない場合は地形高へフォールバック
       }
 
-      const minimumHeight = groundHeight + GROUND_CLEARANCE;
-      const wasBelowGround = cartographic.height < minimumHeight;
+      if (!Number.isFinite(height)) {
+        try {
+          height = viewer.scene.globe.getHeight(cartographic);
+        } catch (error) {
+          height = undefined;
+        }
+      }
 
-      if (wasBelowGround) {
-        cartographic.height = minimumHeight;
+      return Number.isFinite(height) ? height : 0;
+    }
 
-        const correctedPosition = ellipsoid.cartographicToCartesian(
-          cartographic
+    function getGroundedMovementDirection() {
+      const camera = viewer.camera;
+      const ellipsoid = Cesium.Ellipsoid.WGS84;
+      const position = camera.positionWC;
+      const normal = ellipsoid.geodeticSurfaceNormal(position);
+
+      // カメラの向きを地表の接平面へ投影する。
+      // 機首が下を向いていても地面へ潜らず、地表に沿って進む。
+      const direction = camera.directionWC;
+      const normalComponent = Cesium.Cartesian3.dot(direction, normal);
+
+      const tangent = Cesium.Cartesian3.subtract(
+        direction,
+        Cesium.Cartesian3.multiplyByScalar(
+          normal,
+          normalComponent,
+          new Cesium.Cartesian3()
+        ),
+        new Cesium.Cartesian3()
+      );
+
+      if (Cesium.Cartesian3.magnitudeSquared(tangent) < 1e-8) {
+        const right = camera.rightWC;
+        const rightNormalComponent = Cesium.Cartesian3.dot(right, normal);
+
+        Cesium.Cartesian3.subtract(
+          right,
+          Cesium.Cartesian3.multiplyByScalar(
+            normal,
+            rightNormalComponent,
+            new Cesium.Cartesian3()
+          ),
+          tangent
+        );
+      }
+
+      return Cesium.Cartesian3.normalize(
+        tangent,
+        new Cesium.Cartesian3()
+      );
+    }
+
+    // 接地中の移動。進行方向を地表の接平面に限定し、
+    // 移動後の高度を地表高 + clearance に合わせる。
+    function moveAlongGround(distance) {
+      if (!viewer || distance <= 0) return;
+
+      const camera = viewer.camera;
+      const ellipsoid = Cesium.Ellipsoid.WGS84;
+      const direction = getGroundedMovementDirection();
+
+      // 通常速度ではおよそ250mごとに地面の高さを追従する。
+      const steps = Math.max(
+        1,
+        Math.min(128, Math.ceil(distance / 250))
+      );
+      const stepDistance = distance / steps;
+
+      for (let i = 0; i < steps; i++) {
+        const currentPosition = camera.positionWC;
+        const tangent = getGroundedMovementDirection();
+
+        const nextPosition = Cesium.Cartesian3.add(
+          currentPosition,
+          Cesium.Cartesian3.multiplyByScalar(
+            tangent,
+            stepDistance,
+            new Cesium.Cartesian3()
+          ),
+          new Cesium.Cartesian3()
         );
 
+        const nextCartographic = Cesium.Cartographic.fromCartesian(
+          nextPosition,
+          ellipsoid
+        );
+
+        if (!nextCartographic) break;
+
+        nextCartographic.height =
+          getGroundHeight(nextCartographic) + GROUND_CLEARANCE;
+
         camera.setView({
-          destination: correctedPosition,
+          destination: ellipsoid.cartographicToCartesian(nextCartographic),
           orientation: {
             heading: camera.heading,
             pitch: camera.pitch,
             roll: camera.roll
           }
         });
+      }
+    }
 
-        // 接地時は速度を落として、その場で止める
-        flightSpeed = 0;
+    // 飛行中の衝突判定。移動距離を小分けにして途中の地表・Tilesを調べる。
+    // 衝突したら地表に補正し、grounded状態へ切り替える。
+    function moveWithFlightCollision(distance) {
+      if (!viewer || activeBody !== "earth" || distance <= 0) {
+        return { contact: grounded, collided: false };
       }
 
-      const contact =
-        wasBelowGround ||
-        cartographic.height <= minimumHeight + 0.5;
+      const camera = viewer.camera;
+      const ellipsoid = Cesium.Ellipsoid.WGS84;
+      const steps = Math.max(
+        1,
+        Math.min(512, Math.ceil(distance / 250))
+      );
+      const stepDistance = distance / steps;
+      let collided = false;
+
+      for (let i = 0; i < steps; i++) {
+        camera.moveForward(stepDistance);
+
+        const cartographic = Cesium.Cartographic.fromCartesian(
+          camera.positionWC,
+          ellipsoid
+        );
+
+        if (!cartographic) continue;
+
+        const minimumHeight =
+          getGroundHeight(cartographic) + GROUND_CLEARANCE;
+
+        if (cartographic.height < minimumHeight) {
+          cartographic.height = minimumHeight;
+
+          camera.setView({
+            destination: ellipsoid.cartographicToCartesian(cartographic),
+            orientation: {
+              heading: camera.heading,
+              pitch: camera.pitch,
+              roll: camera.roll
+            }
+          });
+
+          grounded = true;
+          collided = true;
+          break;
+        }
+      }
 
       return {
-        contact,
-        collided: wasBelowGround
+        contact: grounded || collided,
+        collided
       };
     }
 
@@ -809,7 +918,6 @@
 
       const camera = viewer.camera;
       const boosting = pressedKeys.has("shift");
-
       const maxSpeed = rocketMode
         ? ROCKET_MODE_MAX_SPEED
         : boosting
@@ -859,11 +967,28 @@
       }
 
       levelCameraRoll(deltaSeconds);
-      camera.moveForward(flightSpeed * deltaSeconds);
 
-      const collision = resolveGroundCollision();
+      const wantsTakeoff =
+        grounded &&
+        pressedKeys.has("w") &&
+        camera.pitch > TAKEOFF_PITCH;
+
+      if (wantsTakeoff) {
+        grounded = false;
+        setStatus("再離陸しました。");
+      }
+
+      const travelDistance = flightSpeed * deltaSeconds;
+
+      if (grounded) {
+        moveAlongGround(travelDistance);
+      } else {
+        moveWithFlightCollision(travelDistance);
+      }
+
       const cartographic = Cesium.Cartographic.fromCartesian(
-        camera.positionWC
+        camera.positionWC,
+        Cesium.Ellipsoid.WGS84
       );
 
       $("flightSpeed").textContent = formatFlightSpeed();
@@ -871,36 +996,14 @@
         ? (cartographic.height / 1000).toFixed(1)
         : "0.0";
 
-      if (collision.contact) {
-        $("flightState").textContent = "地表に接地";
+      if (grounded) {
+        $("flightState").textContent = "地表に接地・地上移動中";
       } else {
         $("flightState").textContent = rocketMode
           ? "ロケットモード"
           : document.pointerLockElement === viewer.canvas
             ? "マウス視点操作中"
             : "通常飛行";
-      }
-    }
-
-    // ---------------------------
-    // 地球の衛星画像
-    // ---------------------------
-
-    async function addEarthImagery() {
-      try {
-        // Cesium ion Asset ID 2: Cesium World Imagery
-        const imageryProvider = await Cesium.IonImageryProvider.fromAssetId(2);
-
-        viewer.imageryLayers.addImageryProvider(imageryProvider);
-        viewer.scene.requestRender();
-
-        console.info("地球の衛星画像を追加しました。");
-      } catch (error) {
-        console.error("地球の衛星画像を読み込めませんでした:", error);
-        setStatus(
-          `衛星画像を読み込めませんでした。\n${getErrorDetails(error)}\n` +
-          "Cesium ionトークンのAsset 2へのアクセス権を確認してください。"
-        );
       }
     }
 
@@ -949,12 +1052,12 @@
         currentTileset = tileset;
 
         if (isEarth) {
-          // 地球は楕円体と衛星画像を下地として表示
+          // 地球は楕円体を下地として表示。
+          // 別の衛星画像レイヤーは重ねない。
           viewer.scene.globe.show = true;
           viewer.scene.skyAtmosphere.show = true;
           showEarthView();
         } else {
-          // 月・火星では地球の楕円体と衛星画像を隠す
           viewer.scene.globe.show = false;
           viewer.scene.skyAtmosphere.show = false;
 
@@ -1128,7 +1231,6 @@
       canvas.addEventListener("pointerdown", (event) => {
         if (!flightMode) return;
 
-        // マウスホイール押し込み中は上下視点の制限を解除
         if (event.button === 1) {
           freeLookHeld = true;
           event.preventDefault();
@@ -1143,7 +1245,7 @@
         try {
           canvas.setPointerCapture(event.pointerId);
         } catch (error) {
-          // ポインターキャプチャ非対応時は何もしない
+          // Pointer Capture非対応時は何もしない
         }
 
         event.preventDefault();
@@ -1176,8 +1278,9 @@
         activePointerId = null;
 
         if (flightMode) {
-          $("flightState").textContent =
-            rocketMode
+          $("flightState").textContent = grounded
+            ? "地表に接地・地上移動中"
+            : rocketMode
               ? "ロケットモード"
               : document.pointerLockElement === canvas
                 ? "マウス視点操作中"
@@ -1226,13 +1329,15 @@
 
         const locked = document.pointerLockElement === canvas;
 
-        $("flightState").textContent = rocketMode
-          ? "ロケットモード"
-          : locked
-            ? "マウス視点操作中"
-            : rightDragging
-              ? "視点操作中"
-              : "通常飛行";
+        $("flightState").textContent = grounded
+          ? "地表に接地・地上移動中"
+          : rocketMode
+            ? "ロケットモード"
+            : locked
+              ? "マウス視点操作中"
+              : rightDragging
+                ? "視点操作中"
+                : "通常飛行";
 
         if (!locked) {
           pressedKeys.clear();
@@ -1253,9 +1358,11 @@
         if (key === "c" && !event.repeat) {
           rocketMode = !rocketMode;
 
-          $("flightState").textContent = rocketMode
-            ? "ロケットモード"
-            : "通常飛行";
+          $("flightState").textContent = grounded
+            ? "地表に接地・地上移動中"
+            : rocketMode
+              ? "ロケットモード"
+              : "通常飛行";
 
           setStatus(
             rocketMode
@@ -1374,9 +1481,6 @@
         lastFrameTime = now;
         updateFlight(deltaSeconds);
       });
-
-      // 3D Tilesがカバーしていない地表の下地として衛星画像を追加
-      await addEarthImagery();
 
       showEarthView();
       await loadActiveTileset();
