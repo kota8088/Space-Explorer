@@ -373,12 +373,17 @@
       }
     };
 
+    // Cesium ion の地球衛星画像レイヤー。
+    // 読み込めない場合は OpenStreetMap にフォールバックします。
+    const EARTH_IMAGERY_ASSET_ID = 2;
+
     const $ = (id) => document.getElementById(id);
 
     let viewer = null;
     let ionGeocoder = null;
     let activeBody = "earth";
     let currentTileset = null;
+    let earthImageryLayer = null;
     let tilesetGeneration = 0;
 
     // フライト機能（地球のみ）
@@ -468,6 +473,7 @@
       $("infoContent").textContent =
         `天体: ${body.name}\n` +
         `3D Tiles Asset ID: ${body.assetId}\n` +
+        `画像: 地球衛星画像（ion Asset ID ${EARTH_IMAGERY_ASSET_ID}）\n` +
         `データ: ${body.dataName}\n` +
         `フライト: ${activeBody === "earth" ? "利用可能" : "地球のみ"}\n` +
         `自転: なし\n` +
@@ -486,6 +492,44 @@
       }
 
       currentTileset = null;
+    }
+
+    // 地球画像を追加します。ion画像が使えない場合はOSMを試します。
+    async function loadEarthImagery() {
+      if (!viewer) return;
+
+      try {
+        const provider = await Cesium.IonImageryProvider.fromAssetId(
+          EARTH_IMAGERY_ASSET_ID
+        );
+
+        earthImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
+        earthImageryLayer.show = true;
+        earthImageryLayer.alpha = 1;
+
+        console.info(
+          `Cesium ion imagery Asset ID ${EARTH_IMAGERY_ASSET_ID} を読み込みました。`
+        );
+        return;
+      } catch (ionError) {
+        console.error("Cesium ionの地球画像を読み込めません:", ionError);
+      }
+
+      try {
+        const provider = new Cesium.UrlTemplateImageryProvider({
+          url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+          credit: "© OpenStreetMap contributors"
+        });
+
+        earthImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
+        earthImageryLayer.show = true;
+        earthImageryLayer.alpha = 1;
+
+        console.warn("地球画像にOpenStreetMapを使用します。");
+      } catch (fallbackError) {
+        console.error("地球画像のフォールバックにも失敗しました:", fallbackError);
+        earthImageryLayer = null;
+      }
     }
 
     function showEarthView() {
@@ -816,9 +860,7 @@
 
       const camera = viewer.camera;
       const ellipsoid = Cesium.Ellipsoid.WGS84;
-      const direction = getGroundedMovementDirection();
 
-      // 通常速度ではおよそ250mごとに地面の高さを追従する。
       const steps = Math.max(
         1,
         Math.min(128, Math.ceil(distance / 250))
@@ -1024,6 +1066,10 @@
       viewer.scene.globe.show = true;
       viewer.scene.skyAtmosphere.show = true;
 
+      if (earthImageryLayer) {
+        earthImageryLayer.show = isEarth;
+      }
+
       setStatus(`${body.dataName}を読み込み中…`);
       renderInfo("3Dデータ読み込み中");
 
@@ -1052,14 +1098,22 @@
         currentTileset = tileset;
 
         if (isEarth) {
-          // 地球は楕円体を下地として表示。
-          // 別の衛星画像レイヤーは重ねない。
+          // 地球画像レイヤーを下地として表示します。
           viewer.scene.globe.show = true;
           viewer.scene.skyAtmosphere.show = true;
+
+          if (earthImageryLayer) {
+            earthImageryLayer.show = true;
+          }
+
           showEarthView();
         } else {
           viewer.scene.globe.show = false;
           viewer.scene.skyAtmosphere.show = false;
+
+          if (earthImageryLayer) {
+            earthImageryLayer.show = false;
+          }
 
           if (!focusTileset(tileset)) {
             setStatus(
@@ -1085,6 +1139,10 @@
 
         viewer.scene.globe.show = true;
         viewer.scene.skyAtmosphere.show = true;
+
+        if (earthImageryLayer) {
+          earthImageryLayer.show = isEarth;
+        }
 
         const details = getErrorDetails(error);
         const authHint = looksLikeAuthError(error)
@@ -1427,6 +1485,7 @@
 
       try {
         viewer = new Cesium.Viewer("cesiumContainer", {
+          // Viewerの既定画像は使わず、下で地球画像レイヤーを明示的に追加します。
           baseLayer: false,
           terrainProvider: new Cesium.EllipsoidTerrainProvider(),
           animation: false,
@@ -1483,6 +1542,9 @@
       });
 
       showEarthView();
+
+      // 地球の画像を先に追加してから3D Tilesを読み込みます。
+      await loadEarthImagery();
       await loadActiveTileset();
     }
 
