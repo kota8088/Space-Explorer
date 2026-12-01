@@ -373,20 +373,14 @@
       }
     };
 
-    // Cesium ion の地球衛星画像レイヤー。
-    // 読み込めない場合は OpenStreetMap にフォールバックします。
-    const EARTH_IMAGERY_ASSET_ID = 2;
-
     const $ = (id) => document.getElementById(id);
 
     let viewer = null;
     let ionGeocoder = null;
     let activeBody = "earth";
     let currentTileset = null;
-    let earthImageryLayer = null;
     let tilesetGeneration = 0;
 
-    // フライト機能（地球のみ）
     let flightMode = false;
     let rocketMode = false;
     let grounded = false;
@@ -398,8 +392,6 @@
     const mouseSensitivity = 0.002;
     const NORMAL_MAX_SPEED = 12000;
     const BOOST_MAX_SPEED = 30000;
-
-    // ロケットモードはゲーム内の簡易シミュレーションです。
     const ROCKET_MODE_MAX_SPEED = 1_000_000;
     const ROCKET_MODE_ACCELERATION = 20_000;
 
@@ -473,8 +465,8 @@
       $("infoContent").textContent =
         `天体: ${body.name}\n` +
         `3D Tiles Asset ID: ${body.assetId}\n` +
-        `画像: 地球衛星画像（ion Asset ID ${EARTH_IMAGERY_ASSET_ID}）\n` +
         `データ: ${body.dataName}\n` +
+        `地球の背景画像: なし\n` +
         `フライト: ${activeBody === "earth" ? "利用可能" : "地球のみ"}\n` +
         `自転: なし\n` +
         `状態: ${state}`;
@@ -492,44 +484,6 @@
       }
 
       currentTileset = null;
-    }
-
-    // 地球画像を追加します。ion画像が使えない場合はOSMを試します。
-    async function loadEarthImagery() {
-      if (!viewer) return;
-
-      try {
-        const provider = await Cesium.IonImageryProvider.fromAssetId(
-          EARTH_IMAGERY_ASSET_ID
-        );
-
-        earthImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
-        earthImageryLayer.show = true;
-        earthImageryLayer.alpha = 1;
-
-        console.info(
-          `Cesium ion imagery Asset ID ${EARTH_IMAGERY_ASSET_ID} を読み込みました。`
-        );
-        return;
-      } catch (ionError) {
-        console.error("Cesium ionの地球画像を読み込めません:", ionError);
-      }
-
-      try {
-        const provider = new Cesium.UrlTemplateImageryProvider({
-          url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-          credit: "© OpenStreetMap contributors"
-        });
-
-        earthImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
-        earthImageryLayer.show = true;
-        earthImageryLayer.alpha = 1;
-
-        console.warn("地球画像にOpenStreetMapを使用します。");
-      } catch (fallbackError) {
-        console.error("地球画像のフォールバックにも失敗しました:", fallbackError);
-        earthImageryLayer = null;
-      }
     }
 
     function showEarthView() {
@@ -785,19 +739,13 @@
       });
     }
 
-    // 読み込み済み3D Tilesの高さを優先し、取得できない場合は
-    // 地形高、最後に楕円体面（高度0m）を使う。
     function getGroundHeight(cartographic) {
       let height;
 
       try {
-        height = viewer.scene.sampleHeight(
-          cartographic,
-          undefined,
-          0.5
-        );
+        height = viewer.scene.sampleHeight(cartographic, undefined, 0.5);
       } catch (error) {
-        // Tilesの高さを取得できない場合は地形高へフォールバック
+        // 3D Tilesの高さが取得できない場合は楕円体面を使う
       }
 
       if (!Number.isFinite(height)) {
@@ -816,9 +764,6 @@
       const ellipsoid = Cesium.Ellipsoid.WGS84;
       const position = camera.positionWC;
       const normal = ellipsoid.geodeticSurfaceNormal(position);
-
-      // カメラの向きを地表の接平面へ投影する。
-      // 機首が下を向いていても地面へ潜らず、地表に沿って進む。
       const direction = camera.directionWC;
       const normalComponent = Cesium.Cartesian3.dot(direction, normal);
 
@@ -853,18 +798,12 @@
       );
     }
 
-    // 接地中の移動。進行方向を地表の接平面に限定し、
-    // 移動後の高度を地表高 + clearance に合わせる。
     function moveAlongGround(distance) {
       if (!viewer || distance <= 0) return;
 
       const camera = viewer.camera;
       const ellipsoid = Cesium.Ellipsoid.WGS84;
-
-      const steps = Math.max(
-        1,
-        Math.min(128, Math.ceil(distance / 250))
-      );
+      const steps = Math.max(1, Math.min(128, Math.ceil(distance / 250)));
       const stepDistance = distance / steps;
 
       for (let i = 0; i < steps; i++) {
@@ -902,8 +841,6 @@
       }
     }
 
-    // 飛行中の衝突判定。移動距離を小分けにして途中の地表・Tilesを調べる。
-    // 衝突したら地表に補正し、grounded状態へ切り替える。
     function moveWithFlightCollision(distance) {
       if (!viewer || activeBody !== "earth" || distance <= 0) {
         return { contact: grounded, collided: false };
@@ -911,10 +848,7 @@
 
       const camera = viewer.camera;
       const ellipsoid = Cesium.Ellipsoid.WGS84;
-      const steps = Math.max(
-        1,
-        Math.min(512, Math.ceil(distance / 250))
-      );
+      const steps = Math.max(1, Math.min(512, Math.ceil(distance / 250)));
       const stepDistance = distance / steps;
       let collided = false;
 
@@ -1063,12 +997,10 @@
 
       removeCurrentTileset();
 
+      // 衛星画像・ベースマップは追加しない。
+      // 地球では単色の楕円体を背景にしてGoogle 3D Tilesを表示する。
       viewer.scene.globe.show = true;
-      viewer.scene.skyAtmosphere.show = true;
-
-      if (earthImageryLayer) {
-        earthImageryLayer.show = isEarth;
-      }
+      viewer.scene.skyAtmosphere.show = isEarth;
 
       setStatus(`${body.dataName}を読み込み中…`);
       renderInfo("3Dデータ読み込み中");
@@ -1098,22 +1030,12 @@
         currentTileset = tileset;
 
         if (isEarth) {
-          // 地球画像レイヤーを下地として表示します。
           viewer.scene.globe.show = true;
           viewer.scene.skyAtmosphere.show = true;
-
-          if (earthImageryLayer) {
-            earthImageryLayer.show = true;
-          }
-
           showEarthView();
         } else {
           viewer.scene.globe.show = false;
           viewer.scene.skyAtmosphere.show = false;
-
-          if (earthImageryLayer) {
-            earthImageryLayer.show = false;
-          }
 
           if (!focusTileset(tileset)) {
             setStatus(
@@ -1138,11 +1060,7 @@
         );
 
         viewer.scene.globe.show = true;
-        viewer.scene.skyAtmosphere.show = true;
-
-        if (earthImageryLayer) {
-          earthImageryLayer.show = isEarth;
-        }
+        viewer.scene.skyAtmosphere.show = isEarth;
 
         const details = getErrorDetails(error);
         const authHint = looksLikeAuthError(error)
@@ -1485,7 +1403,7 @@
 
       try {
         viewer = new Cesium.Viewer("cesiumContainer", {
-          // Viewerの既定画像は使わず、下で地球画像レイヤーを明示的に追加します。
+          // 既定の画像レイヤーは使わない。
           baseLayer: false,
           terrainProvider: new Cesium.EllipsoidTerrainProvider(),
           animation: false,
@@ -1542,9 +1460,6 @@
       });
 
       showEarthView();
-
-      // 地球の画像を先に追加してから3D Tilesを読み込みます。
-      await loadEarthImagery();
       await loadActiveTileset();
     }
 
