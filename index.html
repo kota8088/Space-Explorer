@@ -997,8 +997,8 @@
 
       removeCurrentTileset();
 
-      // 衛星画像・ベースマップは追加しない。
-      // 地球では単色の楕円体を背景にしてGoogle 3D Tilesを表示する。
+      // Tileset読み込み中は楕円体を表示する。
+      // 地球のTileset読み込み完了後に楕円体を非表示にする。
       viewer.scene.globe.show = true;
       viewer.scene.skyAtmosphere.show = isEarth;
 
@@ -1030,8 +1030,11 @@
         currentTileset = tileset;
 
         if (isEarth) {
-          viewer.scene.globe.show = true;
+          // 楕円体と地球の3D Tilesが重なって表示されるのを防ぐ。
+          // 地球の表面はTileset側で表示する。
+          viewer.scene.globe.show = false;
           viewer.scene.skyAtmosphere.show = true;
+
           showEarthView();
         } else {
           viewer.scene.globe.show = false;
@@ -1059,6 +1062,7 @@
           error
         );
 
+        // Tileset読み込み失敗時は楕円体を再表示する。
         viewer.scene.globe.show = true;
         viewer.scene.skyAtmosphere.show = isEarth;
 
