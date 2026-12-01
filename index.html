@@ -883,28 +883,6 @@
     }
 
     // ---------------------------
-    // 地球の衛星画像
-    // ---------------------------
-
-    async function addEarthImagery() {
-      try {
-        // Cesium ion Asset ID 2: Cesium World Imagery
-        const imageryProvider = await Cesium.IonImageryProvider.fromAssetId(2);
-
-        viewer.imageryLayers.addImageryProvider(imageryProvider);
-        viewer.scene.requestRender();
-
-        console.info("地球の衛星画像を追加しました。");
-      } catch (error) {
-        console.error("地球の衛星画像を読み込めませんでした:", error);
-        setStatus(
-          `衛星画像を読み込めませんでした。\n${getErrorDetails(error)}\n` +
-          "Cesium ionトークンのAsset 2へのアクセス権を確認してください。"
-        );
-      }
-    }
-
-    // ---------------------------
     // 3D Tiles読み込み
     // ---------------------------
 
@@ -949,12 +927,10 @@
         currentTileset = tileset;
 
         if (isEarth) {
-          // 地球は楕円体と衛星画像を下地として表示
           viewer.scene.globe.show = true;
           viewer.scene.skyAtmosphere.show = true;
           showEarthView();
         } else {
-          // 月・火星では地球の楕円体と衛星画像を隠す
           viewer.scene.globe.show = false;
           viewer.scene.skyAtmosphere.show = false;
 
@@ -1374,9 +1350,6 @@
         lastFrameTime = now;
         updateFlight(deltaSeconds);
       });
-
-      // 3D Tilesがカバーしていない地表の下地として衛星画像を追加
-      await addEarthImagery();
 
       showEarthView();
       await loadActiveTileset();
