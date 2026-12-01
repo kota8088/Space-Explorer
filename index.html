@@ -134,11 +134,6 @@
       border-color: rgba(255, 150, 120, .55);
     }
 
-    #launchButton {
-      background: #56371b;
-      border-color: rgba(255, 190, 90, .4);
-    }
-
     .status {
       position: absolute;
       z-index: 6;
@@ -178,12 +173,6 @@
       justify-content: space-between;
       gap: 8px;
       margin-bottom: 10px;
-    }
-
-    .panel select {
-      display: block;
-      width: 100%;
-      margin: 8px 0 12px;
     }
 
     .subtle {
@@ -269,25 +258,6 @@
       top: -7px;
     }
 
-    #rocketHud {
-      position: absolute;
-      z-index: 7;
-      top: 72px;
-      left: 12px;
-      display: none;
-      min-width: 210px;
-      padding: 11px 13px;
-      color: #fff1dd;
-      background: rgba(32, 16, 5, .86);
-      border: 1px solid rgba(255, 170, 80, .5);
-      border-radius: 10px;
-      line-height: 1.7;
-      text-shadow: 0 1px 4px #000;
-      pointer-events: none;
-    }
-
-    #rocketHud.visible { display: block; }
-
     @media (max-width: 900px) {
       .topbar {
         gap: 7px;
@@ -313,7 +283,7 @@
       .body-picker { flex-wrap: wrap; }
       .body-picker select { max-width: calc(100vw - 24px); }
       .panel { top: 125px; }
-      #flightHud, #rocketHud { top: 120px; }
+      #flightHud { top: 120px; }
       #flightHelp { bottom: 12px; }
     }
   </style>
@@ -343,7 +313,6 @@
 
     <div class="top-actions">
       <button type="button" id="homeButton">全体表示</button>
-      <button type="button" id="launchButton">発射開始</button>
       <button type="button" id="flightButton">飛行開始</button>
       <button type="button" id="infoButton">情報</button>
     </div>
@@ -353,8 +322,8 @@
   <div id="status" class="status" role="status">初期化中…</div>
 
   <div id="flightHud" aria-live="polite">
-    <strong>EARTH FLIGHT</strong><br>
-    速度: <span id="flightSpeed">0</span> m/s<br>
+    <strong>FLIGHT</strong><br>
+    速度: <span id="flightSpeed">350 m/s</span><br>
     高度: <span id="flightAltitude">0.0</span> km<br>
     状態: <span id="flightState">飛行中</span>
   </div>
@@ -365,53 +334,12 @@
     画面をクリック：カーソルを固定して視点操作（Escで解除）<br>
     マウス移動：視点操作<br>
     右クリックのドラッグ：視点操作<br>
-    マウスホイール押し込み中：上下視点の角度制限を解除<br>
     W / S：加速・減速<br>
     ← / → または A / D：左右に向く<br>
     ↑ / ↓：上下に向く<br>
-    Shift：ブースト<br>
-    R：飛行開始地点に戻る<br>
-    ※通常時の上下視点は上90度・下90度まで
-  </div>
-
-  <aside id="launchPanel" class="panel" hidden>
-    <div class="panel-heading">
-      <strong>ロケット発射</strong>
-      <button type="button" id="closeLaunch" aria-label="閉じる">×</button>
-    </div>
-
-    <div id="launchSiteStep">
-      <label for="launchSiteSelect">発射場を選択</label>
-      <select id="launchSiteSelect">
-        <option value="tanegashima">種子島宇宙センター</option>
-        <option value="kennedy">ケネディ宇宙センター</option>
-        <option value="baikonur">バイコヌール宇宙基地</option>
-      </select>
-      <button type="button" id="chooseRocketButton">ロケット機種を選ぶ</button>
-    </div>
-
-    <div id="rocketTypeStep" hidden>
-      <label for="rocketTypeSelect">ロケット機種を選択</label>
-      <select id="rocketTypeSelect">
-        <option value="light">ライトロケット</option>
-        <option value="medium">中型ロケット</option>
-        <option value="heavy">大型ロケット</option>
-      </select>
-      <button type="button" id="launchRocketButton">発射</button>
-    </div>
-
-    <div class="subtle" style="margin-top:10px">
-      操作方法：発射場を選択 → ロケット機種を選択 → 発射。<br>
-      発射後、ロケットは自動で上昇します。
-    </div>
-  </aside>
-
-  <div id="rocketHud" aria-live="polite">
-    <strong>ROCKET FLIGHT</strong><br>
-    発射場: <span id="rocketHudSite">-</span><br>
-    機種: <span id="rocketHudType">-</span><br>
-    高度: <span id="rocketHudAltitude">0.0</span> km<br>
-    速度: <span id="rocketHudSpeed">0</span> m/s
+    Shift：通常モードでブースト<br>
+    C：ロケットモード切り替え<br>
+    R：飛行開始地点に戻る
   </div>
 
   <aside id="infoPanel" class="panel" hidden>
@@ -443,46 +371,6 @@
       }
     };
 
-    const LAUNCH_SITES = {
-      tanegashima: {
-        name: "種子島宇宙センター",
-        longitude: 130.958,
-        latitude: 30.375
-      },
-      kennedy: {
-        name: "ケネディ宇宙センター",
-        longitude: -80.604,
-        latitude: 28.573
-      },
-      baikonur: {
-        name: "バイコヌール宇宙基地",
-        longitude: 63.342,
-        latitude: 45.965
-      }
-    };
-
-    // ゲーム内の簡易シミュレーション用設定です。
-    const ROCKET_TYPES = {
-      light: {
-        name: "ライトロケット",
-        acceleration: 28,
-        maxSpeed: 2500,
-        maxAltitude: 120000
-      },
-      medium: {
-        name: "中型ロケット",
-        acceleration: 22,
-        maxSpeed: 3200,
-        maxAltitude: 180000
-      },
-      heavy: {
-        name: "大型ロケット",
-        acceleration: 16,
-        maxSpeed: 3800,
-        maxAltitude: 250000
-      }
-    };
-
     const $ = (id) => document.getElementById(id);
 
     let viewer = null;
@@ -493,6 +381,7 @@
 
     // 飛行機能
     let flightMode = false;
+    let rocketMode = false;
     let flightSpeed = 350;
     let flightStartPosition = null;
     let freeLookHeld = false;
@@ -501,17 +390,13 @@
     const mouseSensitivity = 0.002;
     const NORMAL_MAX_SPEED = 12000;
     const BOOST_MAX_SPEED = 30000;
+
+    // ロケットモードはゲーム内の簡易シミュレーションです。
+    const ROCKET_MODE_MAX_SPEED = 1_000_000; // 1,000 km/s
+    const ROCKET_MODE_ACCELERATION = 20_000; // m/s²
+
     const MAX_CAMERA_PITCH = Cesium.Math.toRadians(90);
     const ROLL_LEVELING_SPEED = 3.5;
-
-    // ロケット機能
-    let rocketActive = false;
-    let rocketAltitude = 0;
-    let rocketSpeed = 0;
-    let rocketSite = null;
-    let rocketType = null;
-    let rocketEntities = [];
-    let launchSiteMarker = null;
 
     let lastFrameTime = performance.now();
 
@@ -658,6 +543,14 @@
     // 飛行機能
     // ---------------------------
 
+    function formatFlightSpeed() {
+      if (rocketMode) {
+        return `${(flightSpeed / 1000).toFixed(1)} km/s`;
+      }
+
+      return `${Math.round(flightSpeed).toLocaleString()} m/s`;
+    }
+
     function startFlight() {
       if (!viewer || activeBody !== "earth") {
         setStatus("フライト機能は地球表示中のみ利用できます。");
@@ -686,6 +579,7 @@
 
       flightSpeed = 350;
       flightMode = true;
+      rocketMode = false;
       freeLookHeld = false;
       pressedKeys.clear();
 
@@ -706,11 +600,11 @@
       $("reticle").classList.add("visible");
       $("flightButton").classList.add("active");
       $("flightButton").textContent = "飛行終了";
-      $("flightState").textContent = "飛行中";
-      $("flightSpeed").textContent = Math.round(flightSpeed).toLocaleString();
+      $("flightState").textContent = "通常飛行";
+      $("flightSpeed").textContent = formatFlightSpeed();
 
       lastFrameTime = performance.now();
-      setStatus("フライト中です。マウスまたはキーで視点を操作できます。");
+      setStatus("フライト中です。Cキーでロケットモードに切り替えられます。");
     }
 
     function stopFlight({ returnToSurface = true } = {}) {
@@ -741,6 +635,7 @@
       }
 
       flightMode = false;
+      rocketMode = false;
       freeLookHeld = false;
       pressedKeys.clear();
 
@@ -770,6 +665,7 @@
       if (!flightMode || !flightStartPosition) return;
 
       flightSpeed = 350;
+      rocketMode = false;
       pressedKeys.clear();
       freeLookHeld = false;
 
@@ -782,7 +678,8 @@
         }
       });
 
-      $("flightSpeed").textContent = Math.round(flightSpeed).toLocaleString();
+      $("flightSpeed").textContent = formatFlightSpeed();
+      $("flightState").textContent = "通常飛行";
       setStatus("飛行開始地点に戻りました。");
     }
 
@@ -839,10 +736,20 @@
 
       const camera = viewer.camera;
       const boosting = pressedKeys.has("shift");
-      const maxSpeed = boosting ? BOOST_MAX_SPEED : NORMAL_MAX_SPEED;
+
+      const maxSpeed = rocketMode
+        ? ROCKET_MODE_MAX_SPEED
+        : boosting
+          ? BOOST_MAX_SPEED
+          : NORMAL_MAX_SPEED;
 
       if (pressedKeys.has("w")) {
-        const acceleration = boosting ? 1800 : 500;
+        const acceleration = rocketMode
+          ? ROCKET_MODE_ACCELERATION
+          : boosting
+            ? 1800
+            : 500;
+
         flightSpeed = Math.min(
           maxSpeed,
           flightSpeed + acceleration * deltaSeconds
@@ -852,7 +759,7 @@
           0,
           flightSpeed - 1000 * deltaSeconds
         );
-      } else if (!boosting && flightSpeed > NORMAL_MAX_SPEED) {
+      } else if (!rocketMode && !boosting && flightSpeed > NORMAL_MAX_SPEED) {
         flightSpeed = Math.max(
           NORMAL_MAX_SPEED,
           flightSpeed - 700 * deltaSeconds
@@ -885,260 +792,10 @@
         camera.positionWC
       );
 
-      $("flightSpeed").textContent =
-        Math.round(flightSpeed).toLocaleString();
-
+      $("flightSpeed").textContent = formatFlightSpeed();
       $("flightAltitude").textContent = cartographic
         ? (cartographic.height / 1000).toFixed(1)
         : "0.0";
-    }
-
-    // ---------------------------
-    // ロケット発射機能
-    // ---------------------------
-
-    function removeLaunchMarker() {
-      if (launchSiteMarker && viewer) {
-        viewer.entities.remove(launchSiteMarker);
-      }
-
-      launchSiteMarker = null;
-    }
-
-    function previewLaunchSite() {
-      if (!viewer || activeBody !== "earth") return;
-
-      const site = LAUNCH_SITES[$("launchSiteSelect").value];
-      if (!site) return;
-
-      removeLaunchMarker();
-
-      const position = Cesium.Cartesian3.fromDegrees(
-        site.longitude,
-        site.latitude,
-        10
-      );
-
-      launchSiteMarker = viewer.entities.add({
-        position,
-        point: {
-          pixelSize: 13,
-          color: Cesium.Color.ORANGE,
-          outlineColor: Cesium.Color.WHITE,
-          outlineWidth: 2,
-          disableDepthTestDistance: Number.POSITIVE_INFINITY
-        },
-        label: {
-          text: site.name,
-          font: "14px sans-serif",
-          fillColor: Cesium.Color.WHITE,
-          outlineColor: Cesium.Color.BLACK,
-          outlineWidth: 3,
-          pixelOffset: new Cesium.Cartesian2(0, -20),
-          disableDepthTestDistance: Number.POSITIVE_INFINITY
-        }
-      });
-
-      viewer.camera.flyTo({
-        destination: Cesium.Cartesian3.fromDegrees(
-          site.longitude,
-          site.latitude,
-          50000
-        ),
-        orientation: {
-          heading: 0,
-          pitch: Cesium.Math.toRadians(-70),
-          roll: 0
-        },
-        duration: 1.2
-      });
-    }
-
-    function openLaunchPanel() {
-      if (!viewer || activeBody !== "earth") {
-        setStatus("ロケット発射は地球表示中のみ利用できます。");
-        return;
-      }
-
-      if (flightMode) {
-        stopFlight({ returnToSurface: false });
-      }
-
-      // 発射開始を押すたびに発射場選択から開始
-      $("launchSiteStep").hidden = false;
-      $("rocketTypeStep").hidden = true;
-      $("launchPanel").hidden = false;
-
-      previewLaunchSite();
-      setStatus("発射場を選択してください。");
-    }
-
-    function clearRocketEntities() {
-      if (!viewer) return;
-
-      for (const entity of rocketEntities) {
-        viewer.entities.remove(entity);
-      }
-
-      rocketEntities = [];
-    }
-
-    function resetRocketDisplay() {
-      rocketActive = false;
-      rocketAltitude = 0;
-      rocketSpeed = 0;
-      rocketSite = null;
-      rocketType = null;
-
-      clearRocketEntities();
-      removeLaunchMarker();
-
-      $("rocketHud").classList.remove("visible");
-      $("launchButton").disabled = false;
-      $("launchButton").textContent = "発射開始";
-    }
-
-    function startRocketLaunch() {
-      if (!viewer || activeBody !== "earth") {
-        setStatus("ロケット発射は地球表示中のみ利用できます。");
-        return;
-      }
-
-      if (rocketActive) {
-        setStatus("ロケットはすでに発射中です。");
-        return;
-      }
-
-      rocketSite = LAUNCH_SITES[$("launchSiteSelect").value];
-      rocketType = ROCKET_TYPES[$("rocketTypeSelect").value];
-
-      if (!rocketSite || !rocketType) {
-        setStatus("発射場とロケット機種を選択してください。");
-        return;
-      }
-
-      clearRocketEntities();
-      removeLaunchMarker();
-
-      rocketAltitude = 0;
-      rocketSpeed = 0;
-      rocketActive = true;
-
-      const longitude = Cesium.Math.toRadians(rocketSite.longitude);
-      const latitude = Cesium.Math.toRadians(rocketSite.latitude);
-
-      const positionAt = (height) => Cesium.Cartesian3.fromRadians(
-        longitude,
-        latitude,
-        height
-      );
-
-      const orientation = Cesium.Transforms.headingPitchRollQuaternion(
-        positionAt(0),
-        new Cesium.HeadingPitchRoll(0, 0, 0)
-      );
-
-      const body = viewer.entities.add({
-        position: new Cesium.CallbackProperty(
-          () => positionAt(rocketAltitude + 9),
-          false
-        ),
-        orientation,
-        cylinder: {
-          length: 18,
-          topRadius: 1.7,
-          bottomRadius: 2.2,
-          material: Cesium.Color.LIGHTGRAY,
-          outline: true,
-          outlineColor: Cesium.Color.DARKGRAY
-        }
-      });
-
-      const nose = viewer.entities.add({
-        position: new Cesium.CallbackProperty(
-          () => positionAt(rocketAltitude + 20),
-          false
-        ),
-        orientation,
-        cylinder: {
-          length: 4,
-          topRadius: 0,
-          bottomRadius: 1.7,
-          material: Cesium.Color.ORANGERED
-        }
-      });
-
-      const flame = viewer.entities.add({
-        position: new Cesium.CallbackProperty(
-          () => positionAt(rocketAltitude - 3),
-          false
-        ),
-        orientation,
-        cylinder: {
-          length: 8,
-          topRadius: 0.4,
-          bottomRadius: 1.4,
-          material: Cesium.Color.fromCssColorString("#ff7a18").withAlpha(0.85)
-        }
-      });
-
-      rocketEntities.push(body, nose, flame);
-
-      $("launchPanel").hidden = true;
-      $("rocketHud").classList.add("visible");
-      $("rocketHudSite").textContent = rocketSite.name;
-      $("rocketHudType").textContent = rocketType.name;
-      $("rocketHudAltitude").textContent = "0.0";
-      $("rocketHudSpeed").textContent = "0";
-      $("launchButton").textContent = "発射中…";
-      $("launchButton").disabled = true;
-
-      viewer.camera.flyTo({
-        destination: Cesium.Cartesian3.fromDegrees(
-          rocketSite.longitude,
-          rocketSite.latitude - 0.25,
-          45000
-        ),
-        orientation: {
-          heading: 0,
-          pitch: Cesium.Math.toRadians(-45),
-          roll: 0
-        },
-        duration: 1.5
-      });
-
-      setStatus(`${rocketSite.name}から${rocketType.name}を発射しました。`);
-    }
-
-    function updateRocket(deltaSeconds) {
-      if (!rocketActive || !rocketType || deltaSeconds <= 0) return;
-
-      rocketSpeed = Math.min(
-        rocketType.maxSpeed,
-        rocketSpeed + rocketType.acceleration * deltaSeconds
-      );
-
-      rocketAltitude = Math.min(
-        rocketType.maxAltitude,
-        rocketAltitude + rocketSpeed * deltaSeconds
-      );
-
-      $("rocketHudAltitude").textContent =
-        (rocketAltitude / 1000).toFixed(1);
-
-      $("rocketHudSpeed").textContent =
-        Math.round(rocketSpeed).toLocaleString();
-
-      if (rocketAltitude >= rocketType.maxAltitude) {
-        rocketActive = false;
-        $("launchButton").disabled = false;
-        $("launchButton").textContent = "発射開始";
-
-        setStatus(
-          `${rocketType.name}が上昇を完了しました。` +
-          "もう一度発射する場合は「発射開始」を押してください。"
-        );
-      }
     }
 
     // ---------------------------
@@ -1246,8 +903,7 @@
         stopFlight({ returnToSurface: false });
       }
 
-      resetRocketDisplay();
-      $("launchPanel").hidden = true;
+      $("infoPanel").hidden = true;
 
       activeBody = bodyKey;
       $("bodySelect").value = bodyKey;
@@ -1331,22 +987,6 @@
         }
       });
 
-      $("launchButton").addEventListener("click", openLaunchPanel);
-
-      $("closeLaunch").addEventListener("click", () => {
-        $("launchPanel").hidden = true;
-        removeLaunchMarker();
-      });
-
-      $("launchSiteSelect").addEventListener("change", previewLaunchSite);
-
-      $("chooseRocketButton").addEventListener("click", () => {
-        $("launchSiteStep").hidden = true;
-        $("rocketTypeStep").hidden = false;
-      });
-
-      $("launchRocketButton").addEventListener("click", startRocketLaunch);
-
       $("infoButton").addEventListener("click", () => {
         $("infoPanel").hidden = !$("infoPanel").hidden;
         renderInfo();
@@ -1429,9 +1069,11 @@
 
         if (flightMode) {
           $("flightState").textContent =
-            document.pointerLockElement === canvas
-              ? "マウス視点操作中"
-              : "飛行中";
+            rocketMode
+              ? "ロケットモード"
+              : document.pointerLockElement === canvas
+                ? "マウス視点操作中"
+                : "通常飛行";
         }
       }
 
@@ -1476,11 +1118,13 @@
 
         const locked = document.pointerLockElement === canvas;
 
-        $("flightState").textContent = locked
-          ? "マウス視点操作中"
-          : rightDragging
-            ? "視点操作中"
-            : "画面クリックで視点操作";
+        $("flightState").textContent = rocketMode
+          ? "ロケットモード"
+          : locked
+            ? "マウス視点操作中"
+            : rightDragging
+              ? "視点操作中"
+              : "通常飛行";
 
         if (!locked) {
           pressedKeys.clear();
@@ -1497,6 +1141,23 @@
         if (!flightMode) return;
 
         const key = event.key.toLowerCase();
+
+        if (key === "c" && !event.repeat) {
+          rocketMode = !rocketMode;
+
+          $("flightState").textContent = rocketMode
+            ? "ロケットモード"
+            : "通常飛行";
+
+          setStatus(
+            rocketMode
+              ? "ロケットモードです。Wキーで最大1,000 km/sまで加速します。"
+              : "通常の飛行モードに戻りました。"
+          );
+
+          event.preventDefault();
+          return;
+        }
 
         if (
           ["w", "s", "a", "d", "r", "shift",
@@ -1602,9 +1263,7 @@
         );
 
         lastFrameTime = now;
-
         updateFlight(deltaSeconds);
-        updateRocket(deltaSeconds);
       });
 
       showEarthView();
