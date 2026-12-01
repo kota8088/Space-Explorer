@@ -357,17 +357,28 @@
       earth: {
         name: "地球",
         assetId: 2275207,
-        dataName: "Google Photorealistic 3D Tiles"
+        dataName: "Google Photorealistic 3D Tiles",
+        ellipsoid: Cesium.Ellipsoid.WGS84
       },
       moon: {
         name: "月",
         assetId: 2684829,
-        dataName: "Cesium Moon 3D Tiles"
+        dataName: "Cesium Moon 3D Tiles",
+        ellipsoid: new Cesium.Ellipsoid(
+          1737400,
+          1737400,
+          1737400
+        )
       },
       mars: {
         name: "火星",
         assetId: 3644333,
-        dataName: "Cesium Mars 3D Tiles"
+        dataName: "Cesium Mars 3D Tiles",
+        ellipsoid: new Cesium.Ellipsoid(
+          3396190,
+          3396190,
+          3376200
+        )
       }
     };
 
@@ -402,6 +413,23 @@
 
     function setStatus(message) {
       $("status").textContent = message;
+    }
+
+    function getActiveEllipsoid() {
+      return BODIES[activeBody].ellipsoid;
+    }
+
+    function getActiveCartographic(position) {
+      return Cesium.Cartographic.fromCartesian(
+        position,
+        getActiveEllipsoid()
+      );
+    }
+
+    function activeBodyPosition(longitude, latitude, height) {
+      return getActiveEllipsoid().cartographicToCartesian(
+        new Cesium.Cartographic(longitude, latitude, height)
+      );
     }
 
     function getErrorDetails(error) {
@@ -552,26 +580,36 @@
     }
 
     function startFlight() {
-      if (!viewer || activeBody !== "earth") {
-        setStatus("フライト機能は地球表示中のみ利用できます。");
-        return;
-      }
+      if (!viewer) return;
 
-      const cartographic = Cesium.Cartographic.fromCartesian(
+      const cartographic = getActiveCartographic(
         viewer.camera.positionWC
       );
 
-      let longitude = Cesium.Math.toRadians(139.76);
-      let latitude = Cesium.Math.toRadians(35.68);
+      // 現在位置が取得できない場合の初期位置
+      let longitude = activeBody === "earth"
+        ? Cesium.Math.toRadians(139.76)
+        : 0;
+      let latitude = activeBody === "earth"
+        ? Cesium.Math.toRadians(35.68)
+        : 0;
       let altitude = 12000;
 
-      if (cartographic && cartographic.height < 500000) {
+      if (cartographic) {
         longitude = cartographic.longitude;
         latitude = cartographic.latitude;
-        altitude = Cesium.Math.clamp(cartographic.height, 3000, 20000);
+
+        // カメラが天体から遠すぎる場合は初期位置を使う
+        if (cartographic.height < 500000) {
+          altitude = Cesium.Math.clamp(
+            cartographic.height,
+            3000,
+            20000
+          );
+        }
       }
 
-      flightStartPosition = Cesium.Cartesian3.fromRadians(
+      flightStartPosition = activeBodyPosition(
         longitude,
         latitude,
         altitude
@@ -589,7 +627,7 @@
       viewer.camera.setView({
         destination: flightStartPosition,
         orientation: {
-          heading: 0,
+          heading: viewer.camera.heading,
           pitch: Cesium.Math.toRadians(-8),
           roll: 0
         }
@@ -604,7 +642,9 @@
       $("flightSpeed").textContent = formatFlightSpeed();
 
       lastFrameTime = performance.now();
-      setStatus("フライト中です。Cキーでロケットモードに切り替えられます。");
+      setStatus(
+        `${BODIES[activeBody].name}でフライト中です。Cキーでロケットモードに切り替えられます。`
+      );
     }
 
     function stopFlight({ returnToSurface = true } = {}) {
@@ -612,14 +652,14 @@
 
       let surfaceView = null;
 
-      if (returnToSurface && viewer && activeBody === "earth") {
-        const cartographic = Cesium.Cartographic.fromCartesian(
+      if (returnToSurface && viewer) {
+        const cartographic = getActiveCartographic(
           viewer.camera.positionWC
         );
 
         if (cartographic) {
           surfaceView = {
-            destination: Cesium.Cartesian3.fromRadians(
+            destination: activeBodyPosition(
               cartographic.longitude,
               cartographic.latitude,
               18000
@@ -655,7 +695,9 @@
 
       if (surfaceView) {
         viewer.camera.flyTo(surfaceView);
-        setStatus("フライトを終了しました。終了地点の地表を表示しています。");
+        setStatus(
+          `${BODIES[activeBody].name}でフライトを終了しました。終了地点の地表を表示しています。`
+        );
       } else {
         setStatus("フライトを終了しました。");
       }
@@ -788,9 +830,7 @@
       levelCameraRoll(deltaSeconds);
       camera.moveForward(flightSpeed * deltaSeconds);
 
-      const cartographic = Cesium.Cartographic.fromCartesian(
-        camera.positionWC
-      );
+      const cartographic = getActiveCartographic(camera.positionWC);
 
       $("flightSpeed").textContent = formatFlightSpeed();
       $("flightAltitude").textContent = cartographic
