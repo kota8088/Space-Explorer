@@ -119,6 +119,7 @@
 
     .top-actions {
       display: flex;
+      flex-wrap: wrap;
       gap: 7px;
       margin-left: auto;
     }
@@ -131,6 +132,16 @@
     #flightButton.active {
       background: #6a3027;
       border-color: rgba(255, 150, 120, .55);
+    }
+
+    #pinModeButton.active {
+      background: #68521b;
+      border-color: rgba(255, 220, 100, .55);
+    }
+
+    #driveButton {
+      background: #4a351c;
+      border-color: rgba(255, 190, 90, .4);
     }
 
     .status {
@@ -312,6 +323,9 @@
 
     <div class="top-actions">
       <button type="button" id="homeButton">全体表示</button>
+      <button type="button" id="pinModeButton">道路にピン</button>
+      <button type="button" id="driveButton">走行開始</button>
+      <button type="button" id="clearRouteButton">ルート消去</button>
       <button type="button" id="flightButton">飛行開始</button>
       <button type="button" id="infoButton">情報</button>
     </div>
@@ -378,6 +392,7 @@
     let currentTileset = null;
     let tilesetGeneration = 0;
 
+    // 飛行機能
     let flightMode = false;
     let flightSpeed = 350;
     let flightStartPosition = null;
@@ -388,8 +403,21 @@
     const BOOST_MAX_SPEED = 30000;
     const MAX_CAMERA_PITCH = Cesium.Math.toRadians(80);
     const ROLL_LEVELING_SPEED = 3.5;
-
     let lastFlightFrameTime = performance.now();
+
+    // 車の走行機能
+    let pinMode = false;
+    let carRunning = false;
+    let carEntity = null;
+    let carPins = [];
+    let carPinEntities = [];
+    let carRoute = [];
+    let carRouteLength = 0;
+    let carDistance = 0;
+    let carSpeed = 8;
+    let carCrashCooldown = 0;
+    let carCollisionCheckTimer = 0;
+    let carPinHandler = null;
 
     function setStatus(message) {
       $("status").textContent = message;
@@ -520,6 +548,10 @@
         stopFlight({ returnToSurface: false });
       }
 
+      if (carRunning) {
+        stopCarDriving();
+      }
+
       if (activeBody === "earth") {
         showEarthView();
         return;
@@ -530,10 +562,18 @@
       setStatus("表示できる3D Tilesがありません。読み込み状態を確認してください。");
     }
 
+    // ---------------------------
+    // 飛行機能
+    // ---------------------------
+
     function startFlight() {
       if (!viewer || activeBody !== "earth") {
         setStatus("フライト機能は地球表示中のみ利用できます。");
         return;
+      }
+
+      if (carRunning) {
+        stopCarDriving();
       }
 
       const cartographic = Cesium.Cartographic.fromCartesian(
@@ -560,6 +600,7 @@
       flightMode = true;
       pressedKeys.clear();
 
+      viewer.trackedEntity = undefined;
       viewer.scene.screenSpaceCameraController.enableInputs = false;
 
       viewer.camera.setView({
@@ -580,7 +621,7 @@
       $("flightSpeed").textContent = Math.round(flightSpeed).toLocaleString();
 
       lastFlightFrameTime = performance.now();
-      setStatus("フライト中です。元のマウス操作または右ドラッグで視点を操作できます。");
+      setStatus("フライト中です。マウスまたはキーで視点を操作できます。");
     }
 
     function stopFlight({ returnToSurface = true } = {}) {
@@ -653,6 +694,391 @@
       $("flightSpeed").textContent = Math.round(flightSpeed).toLocaleString();
       setStatus("飛行開始地点に戻りました。");
     }
+
+    // ---------------------------
+    // 車のルート・走行・衝突機能
+    // ---------------------------
+
+    function getGroundPosition(screenPosition) {
+      let groundPosition = null;
+
+      // 3D Tilesの表面位置を取得
+      if (viewer.scene.pickPositionSupported) {
+        try {
+          groundPosition = viewer.scene.pickPosition(screenPosition);
+        } catch (error) {
+          console.warn("3D Tiles上の位置を取得できませんでした:", error);
+        }
+      }
+
+      // 取得できなければ地球楕円体との交点を使用
+      if (!groundPosition) {
+        groundPosition = viewer.camera.pickEllipsoid(
+          screenPosition,
+          Cesium.Ellipsoid.WGS84
+        );
+      }
+
+      return groundPosition;
+    }
+
+    function addCarPin(screenPosition) {
+      if (activeBody !== "earth") {
+        setStatus("車のルートは地球表示中のみ作成できます。");
+        return;
+      }
+
+      const groundPosition = getGroundPosition(screenPosition);
+
+      if (!groundPosition) {
+        setStatus("位置を取得できませんでした。道路上をクリックしてください。");
+        return;
+      }
+
+      const cartographic = Cesium.Cartographic.fromCartesian(groundPosition);
+
+      if (!cartographic) {
+        setStatus("クリックした位置を読み取れませんでした。");
+        return;
+      }
+
+      // ピンを地面から少し浮かせ、見やすくする
+      const pinPosition = Cesium.Cartesian3.fromRadians(
+        cartographic.longitude,
+        cartographic.latitude,
+        cartographic.height + 2
+      );
+
+      carPins.push(groundPosition);
+
+      const pinEntity = viewer.entities.add({
+        position: pinPosition,
+        point: {
+          pixelSize: 12,
+          color: Cesium.Color.YELLOW,
+          outlineColor: Cesium.Color.BLACK,
+          outlineWidth: 2,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        },
+        label: {
+          text: String(carPins.length),
+          font: "14px sans-serif",
+          fillColor: Cesium.Color.WHITE,
+          outlineColor: Cesium.Color.BLACK,
+          outlineWidth: 3,
+          pixelOffset: new Cesium.Cartesian2(0, -18),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        }
+      });
+
+      carPinEntities.push(pinEntity);
+
+      setStatus(
+        `ルートのピンを ${carPins.length} 個置きました。` +
+        (carPins.length >= 2 ? "「走行開始」で車が走ります。" : "")
+      );
+    }
+
+    function buildCarRoute() {
+      if (carPins.length < 2) {
+        setStatus("走行には道路上のピンが2つ以上必要です。");
+        return false;
+      }
+
+      carRoute = [];
+      carRouteLength = 0;
+
+      for (let i = 0; i < carPins.length - 1; i++) {
+        const start = Cesium.Cartographic.fromCartesian(carPins[i]);
+        const end = Cesium.Cartographic.fromCartesian(carPins[i + 1]);
+
+        if (!start || !end) continue;
+
+        const geodesic = new Cesium.EllipsoidGeodesic(start, end);
+        const length = geodesic.surfaceDistance;
+
+        if (!Number.isFinite(length) || length <= 0) continue;
+
+        carRoute.push({
+          start,
+          end,
+          geodesic,
+          startDistance: carRouteLength,
+          length,
+          heading: geodesic.startHeading
+        });
+
+        carRouteLength += length;
+      }
+
+      return carRoute.length > 0 && carRouteLength > 0;
+    }
+
+    function getCarRoutePoint(distance) {
+      if (!carRoute.length) return null;
+
+      const clampedDistance = Cesium.Math.clamp(
+        distance,
+        0,
+        carRouteLength
+      );
+
+      let segment = carRoute[carRoute.length - 1];
+
+      for (const item of carRoute) {
+        if (clampedDistance <= item.startDistance + item.length) {
+          segment = item;
+          break;
+        }
+      }
+
+      const localDistance = Cesium.Math.clamp(
+        clampedDistance - segment.startDistance,
+        0,
+        segment.length
+      );
+
+      const position = segment.geodesic.interpolateUsingSurfaceDistance(
+        localDistance
+      );
+
+      const ratio = segment.length > 0
+        ? localDistance / segment.length
+        : 0;
+
+      // 3D Tilesから取得した高さを補間し、車を少し浮かせる
+      position.height =
+        Cesium.Math.lerp(
+          segment.start.height,
+          segment.end.height,
+          ratio
+        ) + 1.2;
+
+      return {
+        position: Cesium.Cartesian3.fromRadians(
+          position.longitude,
+          position.latitude,
+          position.height
+        ),
+        heading: segment.heading
+      };
+    }
+
+    function setCarPosition(distance) {
+      const point = getCarRoutePoint(distance);
+
+      if (!point || !carEntity) return null;
+
+      carEntity.position = point.position;
+      carEntity.orientation =
+        Cesium.Transforms.headingPitchRollQuaternion(
+          point.position,
+          new Cesium.HeadingPitchRoll(point.heading, 0, 0)
+        );
+
+      return point;
+    }
+
+    function startCarDriving() {
+      if (activeBody !== "earth") {
+        setStatus("車は地球表示中のみ走行できます。");
+        return;
+      }
+
+      if (flightMode) {
+        stopFlight({ returnToSurface: false });
+      }
+
+      if (!buildCarRoute()) return;
+
+      if (carEntity) {
+        viewer.entities.remove(carEntity);
+        carEntity = null;
+      }
+
+      carDistance = 0;
+      carSpeed = 8;
+      carCrashCooldown = 0;
+      carCollisionCheckTimer = 0;
+      carRunning = true;
+      pinMode = false;
+
+      $("pinModeButton").classList.remove("active");
+      $("pinModeButton").textContent = "道路にピン";
+      $("driveButton").textContent = "走行停止";
+
+      const firstPoint = getCarRoutePoint(0);
+
+      carEntity = viewer.entities.add({
+        position: firstPoint.position,
+        orientation: Cesium.Transforms.headingPitchRollQuaternion(
+          firstPoint.position,
+          new Cesium.HeadingPitchRoll(firstPoint.heading, 0, 0)
+        ),
+        box: {
+          // 簡易的な車体。長さ4m、幅2m、高さ1.5m
+          dimensions: new Cesium.Cartesian3(2, 4, 1.5),
+          material: Cesium.Color.ORANGE,
+          outline: true,
+          outlineColor: Cesium.Color.BLACK
+        }
+      });
+
+      // 車をカメラで追跡
+      viewer.trackedEntity = carEntity;
+
+      setStatus(
+        "車が走行を開始しました。衝突すると少し手前から再開します。"
+      );
+    }
+
+    function stopCarDriving(message = "車を停止しました。") {
+      if (!carRunning && !carEntity) return;
+
+      carRunning = false;
+
+      if (viewer) {
+        viewer.trackedEntity = undefined;
+      }
+
+      $("driveButton").textContent = "走行開始";
+      setStatus(message);
+    }
+
+    function clearCarRoute() {
+      if (carRunning) {
+        stopCarDriving("ルートを消去しました。");
+      }
+
+      if (carEntity && viewer) {
+        viewer.entities.remove(carEntity);
+        carEntity = null;
+      }
+
+      if (viewer) {
+        viewer.trackedEntity = undefined;
+
+        for (const entity of carPinEntities) {
+          viewer.entities.remove(entity);
+        }
+      }
+
+      carPins = [];
+      carPinEntities = [];
+      carRoute = [];
+      carRouteLength = 0;
+      carDistance = 0;
+      pinMode = false;
+
+      $("pinModeButton").classList.remove("active");
+      $("pinModeButton").textContent = "道路にピン";
+      $("driveButton").textContent = "走行開始";
+
+      setStatus("ルートのピンと車を消去しました。");
+    }
+
+    function hasCarCollision(point) {
+      if (
+        !viewer ||
+        !point ||
+        typeof viewer.scene.pickFromRay !== "function"
+      ) {
+        return false;
+      }
+
+      const lookAhead = getCarRoutePoint(
+        Math.min(carDistance + 5, carRouteLength)
+      );
+
+      if (!lookAhead) return false;
+
+      const direction = Cesium.Cartesian3.subtract(
+        lookAhead.position,
+        point.position,
+        new Cesium.Cartesian3()
+      );
+
+      if (Cesium.Cartesian3.magnitude(direction) < 0.1) {
+        return false;
+      }
+
+      Cesium.Cartesian3.normalize(direction, direction);
+
+      // 車体の前方からレイを飛ばす
+      const origin = Cesium.Cartesian3.add(
+        point.position,
+        Cesium.Cartesian3.multiplyByScalar(
+          direction,
+          2.5,
+          new Cesium.Cartesian3()
+        ),
+        new Cesium.Cartesian3()
+      );
+
+      try {
+        const result = viewer.scene.pickFromRay(
+          new Cesium.Ray(origin, direction)
+        );
+
+        if (!result || !result.position) return false;
+
+        const hitDistance = Cesium.Cartesian3.distance(
+          origin,
+          result.position
+        );
+
+        // 前方およそ5m以内に3D Tiles上の物体があれば衝突扱い
+        return hitDistance > 0.1 && hitDistance < 5;
+      } catch (error) {
+        console.warn("衝突判定を実行できませんでした:", error);
+        return false;
+      }
+    }
+
+    function updateCar(deltaSeconds) {
+      if (!carRunning || !carEntity || deltaSeconds <= 0) return;
+
+      if (carCrashCooldown > 0) {
+        carCrashCooldown = Math.max(0, carCrashCooldown - deltaSeconds);
+        return;
+      }
+
+      const previousDistance = carDistance;
+
+      carDistance = Math.min(
+        carDistance + carSpeed * deltaSeconds,
+        carRouteLength
+      );
+
+      const point = setCarPosition(carDistance);
+
+      // 判定を毎フレーム行わず、短い間隔で実行
+      carCollisionCheckTimer -= deltaSeconds;
+
+      if (carCollisionCheckTimer <= 0) {
+        carCollisionCheckTimer = 0.1;
+
+        if (hasCarCollision(point)) {
+          // 現在位置から約8m手前に戻し、少し待ってから再開
+          carDistance = Math.max(0, carDistance - 8);
+          setCarPosition(carDistance);
+
+          carCrashCooldown = 1.2;
+          setStatus("衝突しました。少し手前から再開します。");
+          return;
+        }
+      }
+
+      if (carDistance >= carRouteLength) {
+        stopCarDriving("ルートの終点に到着しました。");
+      } else if (carDistance < previousDistance) {
+        carDistance = previousDistance;
+      }
+    }
+
+    // ---------------------------
+    // 3D Tiles読み込み
+    // ---------------------------
 
     async function loadActiveTileset() {
       if (!viewer) return;
@@ -755,10 +1181,18 @@
         stopFlight({ returnToSurface: false });
       }
 
+      if (carRunning || carEntity || carPins.length) {
+        clearCarRoute();
+      }
+
       activeBody = bodyKey;
       $("bodySelect").value = bodyKey;
       await loadActiveTileset();
     }
+
+    // ---------------------------
+    // 場所検索
+    // ---------------------------
 
     async function searchLocation(event) {
       event.preventDefault();
@@ -777,6 +1211,10 @@
 
       if (flightMode) {
         stopFlight({ returnToSurface: false });
+      }
+
+      if (carRunning) {
+        stopCarDriving();
       }
 
       $("searchButton").disabled = true;
@@ -812,6 +1250,10 @@
       }
     }
 
+    // ---------------------------
+    // 操作設定
+    // ---------------------------
+
     function setupControls() {
       $("bodySelect").addEventListener("change", (event) => {
         switchBody(event.target.value);
@@ -828,6 +1270,41 @@
         }
       });
 
+      $("pinModeButton").addEventListener("click", () => {
+        if (activeBody !== "earth") {
+          setStatus("車のルートは地球表示中のみ作成できます。");
+          return;
+        }
+
+        if (carRunning) {
+          setStatus("走行中はピンを追加できません。先に車を停止してください。");
+          return;
+        }
+
+        pinMode = !pinMode;
+
+        $("pinModeButton").classList.toggle("active", pinMode);
+        $("pinModeButton").textContent = pinMode
+          ? "ピン設置中"
+          : "道路にピン";
+
+        setStatus(
+          pinMode
+            ? "道路上をクリックしてルートのピンを置いてください。"
+            : "ピン設置を終了しました。"
+        );
+      });
+
+      $("driveButton").addEventListener("click", () => {
+        if (carRunning) {
+          stopCarDriving();
+        } else {
+          startCarDriving();
+        }
+      });
+
+      $("clearRouteButton").addEventListener("click", clearCarRoute);
+
       $("infoButton").addEventListener("click", () => {
         $("infoPanel").hidden = !$("infoPanel").hidden;
         renderInfo();
@@ -836,6 +1313,17 @@
       $("closeInfo").addEventListener("click", () => {
         $("infoPanel").hidden = true;
       });
+
+      // 地図クリックでルートのピンを配置
+      carPinHandler = new Cesium.ScreenSpaceEventHandler(
+        viewer.scene.canvas
+      );
+
+      carPinHandler.setInputAction((event) => {
+        if (pinMode && !carRunning) {
+          addCarPin(event.position);
+        }
+      }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
     }
 
     function setupFlightInput() {
@@ -843,7 +1331,6 @@
       let rightDragging = false;
       let activePointerId = null;
 
-      // 元のカーソル操作：画面クリックでポインターロックを開始する。
       canvas.addEventListener("click", async () => {
         if (!flightMode || document.pointerLockElement === canvas) return;
 
@@ -855,12 +1342,10 @@
         }
       });
 
-      // 右クリック時のブラウザー標準メニューを表示しない。
       canvas.addEventListener("contextmenu", (event) => {
         if (flightMode) event.preventDefault();
       });
 
-      // 右クリックドラッグでも視点だけを操作できるようにする。
       canvas.addEventListener("pointerdown", (event) => {
         if (!flightMode || event.button !== 2) return;
 
@@ -870,7 +1355,7 @@
         try {
           canvas.setPointerCapture(event.pointerId);
         } catch (error) {
-          // ポインターキャプチャに対応しない環境でもドラッグを継続する。
+          // ポインターキャプチャに対応しない環境では何もしない
         }
 
         event.preventDefault();
@@ -914,7 +1399,6 @@
       canvas.addEventListener("pointercancel", stopRightDrag);
       canvas.addEventListener("lostpointercapture", stopRightDrag);
 
-      // 元のポインターロック中のマウス操作を維持する。
       document.addEventListener("mousemove", (event) => {
         if (
           !flightMode ||
@@ -979,6 +1463,10 @@
       });
     }
 
+    // ---------------------------
+    // 飛行更新
+    // ---------------------------
+
     function normalizeAngle(angle) {
       return Cesium.Math.zeroToTwoPi(angle + Math.PI) - Math.PI;
     }
@@ -992,7 +1480,6 @@
       const amount = 1 - Math.exp(-ROLL_LEVELING_SPEED * deltaSeconds);
       const correctedRoll = roll * (1 - amount);
 
-      // カメラ位置と視線方向を保ちながら、ロールだけを徐々に水平へ戻す。
       camera.setView({
         destination: camera.positionWC,
         orientation: {
@@ -1031,7 +1518,6 @@
       const turnRate = Cesium.Math.toRadians(55) * deltaSeconds;
       const pitchRate = Cesium.Math.toRadians(40) * deltaSeconds;
 
-      // キー操作で視点を動かす。進行方向も視点に追従する。
       if (pressedKeys.has("a") || pressedKeys.has("arrowleft")) {
         camera.lookRight(-turnRate);
       }
@@ -1058,10 +1544,7 @@
         camera.lookUp(targetPitch - camera.pitch);
       }
 
-      // 傾いた視点を徐々に水平へ補正する。
       levelCameraRoll(deltaSeconds);
-
-      // カメラの向いている方向へ進む。
       camera.moveForward(flightSpeed * deltaSeconds);
 
       const cartographic = Cesium.Cartographic.fromCartesian(
@@ -1075,6 +1558,10 @@
         ? (cartographic.height / 1000).toFixed(1)
         : "0.0";
     }
+
+    // ---------------------------
+    // 起動
+    // ---------------------------
 
     async function start() {
       if (!window.Cesium) {
@@ -1150,7 +1637,9 @@
         );
 
         lastFlightFrameTime = now;
+
         updateFlight(deltaSeconds);
+        updateCar(deltaSeconds);
       });
 
       showEarthView();
