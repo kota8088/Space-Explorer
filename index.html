@@ -207,7 +207,7 @@
       right: 12px;
       bottom: 18px;
       display: none;
-      max-width: min(390px, calc(100vw - 24px));
+      max-width: min(370px, calc(100vw - 24px));
       padding: 10px 13px;
       color: #e5f7ff;
       background: rgba(3, 13, 26, .82);
@@ -336,7 +336,7 @@
     右クリックのドラッグ：視点操作<br>
     W / S：加速・減速<br>
     ← / → または A / D：左右に向く<br>
-    ↑ / ↓：上下に向く（接地後は機首を上げてWで再離陸）<br>
+    ↑ / ↓：上下に向く<br>
     Shift：通常モードでブースト<br>
     C：ロケットモード切り替え<br>
     R：飛行開始地点に戻る
@@ -357,17 +357,28 @@
       earth: {
         name: "地球",
         assetId: 2275207,
-        dataName: "Google Photorealistic 3D Tiles"
+        dataName: "Google Photorealistic 3D Tiles",
+        ellipsoid: Cesium.Ellipsoid.WGS84
       },
       moon: {
         name: "月",
         assetId: 2684829,
-        dataName: "Cesium Moon 3D Tiles"
+        dataName: "Cesium Moon 3D Tiles",
+        ellipsoid: new Cesium.Ellipsoid(
+          1737400,
+          1737400,
+          1737400
+        )
       },
       mars: {
         name: "火星",
         assetId: 3644333,
-        dataName: "Cesium Mars 3D Tiles"
+        dataName: "Cesium Mars 3D Tiles",
+        ellipsoid: new Cesium.Ellipsoid(
+          3396190,
+          3396190,
+          3376200
+        )
       }
     };
 
@@ -379,7 +390,7 @@
     let currentTileset = null;
     let tilesetGeneration = 0;
 
-    // フライト機能（地球のみ）
+    // 飛行機能
     let flightMode = false;
     let rocketMode = false;
     let flightSpeed = 350;
@@ -397,12 +408,28 @@
 
     const MAX_CAMERA_PITCH = Cesium.Math.toRadians(90);
     const ROLL_LEVELING_SPEED = 3.5;
-    const GROUND_CLEARANCE = 1.5;
 
     let lastFrameTime = performance.now();
 
     function setStatus(message) {
       $("status").textContent = message;
+    }
+
+    function getActiveEllipsoid() {
+      return BODIES[activeBody].ellipsoid;
+    }
+
+    function getActiveCartographic(position) {
+      return Cesium.Cartographic.fromCartesian(
+        position,
+        getActiveEllipsoid()
+      );
+    }
+
+    function activeBodyPosition(longitude, latitude, height) {
+      return getActiveEllipsoid().cartographicToCartesian(
+        new Cesium.Cartographic(longitude, latitude, height)
+      );
     }
 
     function getErrorDetails(error) {
@@ -465,7 +492,6 @@
         `天体: ${body.name}\n` +
         `3D Tiles Asset ID: ${body.assetId}\n` +
         `データ: ${body.dataName}\n` +
-        `フライト: ${activeBody === "earth" ? "利用可能" : "地球のみ"}\n` +
         `自転: なし\n` +
         `状態: ${state}`;
     }
@@ -556,26 +582,34 @@
     function startFlight() {
       if (!viewer) return;
 
-      if (activeBody !== "earth") {
-        setStatus("フライト機能は地球表示中のみ利用できます。");
-        return;
-      }
-
-      const cartographic = Cesium.Cartographic.fromCartesian(
+      const cartographic = getActiveCartographic(
         viewer.camera.positionWC
       );
 
-      let longitude = Cesium.Math.toRadians(139.76);
-      let latitude = Cesium.Math.toRadians(35.68);
+      // 現在位置が取得できない場合の初期位置
+      let longitude = activeBody === "earth"
+        ? Cesium.Math.toRadians(139.76)
+        : 0;
+      let latitude = activeBody === "earth"
+        ? Cesium.Math.toRadians(35.68)
+        : 0;
       let altitude = 12000;
 
-      if (cartographic && cartographic.height < 500000) {
+      if (cartographic) {
         longitude = cartographic.longitude;
         latitude = cartographic.latitude;
-        altitude = Cesium.Math.clamp(cartographic.height, 3000, 20000);
+
+        // カメラが天体から遠すぎる場合は初期位置を使う
+        if (cartographic.height < 500000) {
+          altitude = Cesium.Math.clamp(
+            cartographic.height,
+            3000,
+            20000
+          );
+        }
       }
 
-      flightStartPosition = Cesium.Cartesian3.fromRadians(
+      flightStartPosition = activeBodyPosition(
         longitude,
         latitude,
         altitude
@@ -593,7 +627,7 @@
       viewer.camera.setView({
         destination: flightStartPosition,
         orientation: {
-          heading: 0,
+          heading: viewer.camera.heading,
           pitch: Cesium.Math.toRadians(-8),
           roll: 0
         }
@@ -609,7 +643,7 @@
 
       lastFrameTime = performance.now();
       setStatus(
-        "地球でフライト中です。地表に接地すると停止します。"
+        `${BODIES[activeBody].name}でフライト中です。Cキーでロケットモードに切り替えられます。`
       );
     }
 
@@ -618,14 +652,14 @@
 
       let surfaceView = null;
 
-      if (returnToSurface && viewer && activeBody === "earth") {
-        const cartographic = Cesium.Cartographic.fromCartesian(
+      if (returnToSurface && viewer) {
+        const cartographic = getActiveCartographic(
           viewer.camera.positionWC
         );
 
         if (cartographic) {
           surfaceView = {
-            destination: Cesium.Cartesian3.fromRadians(
+            destination: activeBodyPosition(
               cartographic.longitude,
               cartographic.latitude,
               18000
@@ -661,7 +695,9 @@
 
       if (surfaceView) {
         viewer.camera.flyTo(surfaceView);
-        setStatus("フライトを終了しました。終了地点の地表を表示しています。");
+        setStatus(
+          `${BODIES[activeBody].name}でフライトを終了しました。終了地点の地表を表示しています。`
+        );
       } else {
         setStatus("フライトを終了しました。");
       }
@@ -737,73 +773,6 @@
       });
     }
 
-    // 地形・読み込み済み3D Tilesへの簡易衝突判定。
-    // 地形データを取得できない場所では楕円体面（高度0m）を使います。
-    function resolveGroundCollision() {
-      if (!viewer || activeBody !== "earth") {
-        return { contact: false, collided: false };
-      }
-
-      const camera = viewer.camera;
-      const ellipsoid = Cesium.Ellipsoid.WGS84;
-      const cartographic = Cesium.Cartographic.fromCartesian(
-        camera.positionWC,
-        ellipsoid
-      );
-
-      if (!cartographic) {
-        return { contact: false, collided: false };
-      }
-
-      let groundHeight = 0;
-
-      try {
-        const sampledHeight = viewer.scene.sampleHeight(
-          cartographic,
-          undefined,
-          0.5
-        );
-
-        if (Number.isFinite(sampledHeight)) {
-          groundHeight = sampledHeight;
-        }
-      } catch (error) {
-        // 高さを取得できない場合は楕円体面を基準にする
-      }
-
-      const minimumHeight = groundHeight + GROUND_CLEARANCE;
-      const wasBelowGround = cartographic.height < minimumHeight;
-
-      if (wasBelowGround) {
-        cartographic.height = minimumHeight;
-
-        const correctedPosition = ellipsoid.cartographicToCartesian(
-          cartographic
-        );
-
-        camera.setView({
-          destination: correctedPosition,
-          orientation: {
-            heading: camera.heading,
-            pitch: camera.pitch,
-            roll: camera.roll
-          }
-        });
-
-        // 接地時は速度を落として、その場で止める
-        flightSpeed = 0;
-      }
-
-      const contact =
-        wasBelowGround ||
-        cartographic.height <= minimumHeight + 0.5;
-
-      return {
-        contact,
-        collided: wasBelowGround
-      };
-    }
-
     function updateFlight(deltaSeconds) {
       if (!flightMode || !viewer || deltaSeconds <= 0) return;
 
@@ -861,25 +830,12 @@
       levelCameraRoll(deltaSeconds);
       camera.moveForward(flightSpeed * deltaSeconds);
 
-      const collision = resolveGroundCollision();
-      const cartographic = Cesium.Cartographic.fromCartesian(
-        camera.positionWC
-      );
+      const cartographic = getActiveCartographic(camera.positionWC);
 
       $("flightSpeed").textContent = formatFlightSpeed();
       $("flightAltitude").textContent = cartographic
         ? (cartographic.height / 1000).toFixed(1)
         : "0.0";
-
-      if (collision.contact) {
-        $("flightState").textContent = "地表に接地";
-      } else {
-        $("flightState").textContent = rocketMode
-          ? "ロケットモード"
-          : document.pointerLockElement === viewer.canvas
-            ? "マウス視点操作中"
-            : "通常飛行";
-      }
     }
 
     // ---------------------------
@@ -1119,7 +1075,7 @@
         try {
           canvas.setPointerCapture(event.pointerId);
         } catch (error) {
-          // ポインターキャプチャ非対応時は何もしない
+          // ポインターキャプチャに対応しない場合は何もしない
         }
 
         event.preventDefault();
@@ -1327,7 +1283,6 @@
       viewer.scene.globe.show = true;
       viewer.scene.globe.baseColor =
         Cesium.Color.fromCssColorString("#101722");
-      viewer.scene.globe.depthTestAgainstTerrain = true;
       viewer.scene.backgroundColor = Cesium.Color.BLACK;
 
       const controller = viewer.scene.screenSpaceCameraController;
