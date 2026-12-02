@@ -92,7 +92,7 @@
       opacity: .6;
     }
 
-    .search-form, .body-picker, .layer-picker {
+    .search-form, .layer-picker {
       display: flex;
       align-items: center;
       gap: 7px;
@@ -107,12 +107,12 @@
 
     .search-form button { background: #17314c; }
 
-    .body-picker label, .layer-picker label {
+    .layer-picker label {
       color: var(--muted);
       white-space: nowrap;
     }
 
-    .body-picker select, .layer-picker select {
+    .layer-picker select {
       max-width: min(320px, 45vw);
       cursor: pointer;
     }
@@ -280,12 +280,8 @@
       }
 
       .search-form input { width: min(170px, 42vw); }
-      .body-picker, .layer-picker { flex-wrap: wrap; }
-
-      .body-picker select, .layer-picker select {
-        max-width: calc(100vw - 24px);
-      }
-
+      .layer-picker { flex-wrap: wrap; }
+      .layer-picker select { max-width: calc(100vw - 24px); }
       .panel { top: 125px; }
       #flightHud { top: 120px; }
       #flightHelp { bottom: 12px; }
@@ -297,28 +293,19 @@
   <header class="topbar">
     <div class="brand">SPACE<span>MAP</span></div>
 
-    <div class="body-picker">
-      <label for="bodySelect">天体</label>
-      <select id="bodySelect" aria-label="表示する天体">
-        <option value="earth">地球</option>
-        <option value="moon">月</option>
-        <option value="mars">火星</option>
+    <div class="layer-picker">
+      <label for="layerSelect">レイヤー</label>
+      <select id="layerSelect" aria-label="表示するレイヤー">
+        <option value="bingAerial">航空写真</option>
+        <option value="googleContour">地形</option>
+        <option value="googleLabels">地名ラベル</option>
+        <option value="googleRoadmap">道路地図</option>
+        <option value="googleSatellite">衛星写真</option>
+        <option value="googleSatelliteLabels">衛星写真＋ラベル</option>
+        <option value="google3d">3D地図</option>
+        <option value="google3dLabels">3D地図＋ラベル</option>
       </select>
     </div>
-
- <div class="layer-picker">
-  <label for="layerSelect">レイヤー</label>
-  <select id="layerSelect" aria-label="表示するレイヤー">
-    <option value="bingAerial">航空写真</option>
-    <option value="googleContour">地形</option>
-    <option value="googleLabels">地名ラベル</option>
-    <option value="googleRoadmap">道路地図</option>
-    <option value="googleSatellite">衛星写真</option>
-    <option value="googleSatelliteLabels">衛星写真＋ラベル</option>
-    <option value="google3d">3D地図</option>
-    <option value="google3dLabels">3D地図＋ラベル</option>
-  </select>
-</div>
 
     <form id="searchForm" class="search-form" role="search">
       <input
@@ -336,7 +323,7 @@
     </div>
   </header>
 
-  <div id="cesiumContainer" aria-label="天体の3D表示"></div>
+  <div id="cesiumContainer" aria-label="地球の3D表示"></div>
   <div id="status" class="status" role="status">初期化中…</div>
 
   <div id="flightHud" aria-live="polite">
@@ -373,70 +360,54 @@
   <script>
     "use strict";
 
-    const BODIES = {
-      earth: {
-        name: "地球",
-        defaultLayer: "google3d"
+    const LAYERS = {
+      bingAerial: {
+        name: "航空写真",
+        assetId: 2,
+        type: "imagery"
       },
-      moon: {
-        name: "月",
-        defaultLayer: "moon3d"
+      googleContour: {
+        name: "地形",
+        assetId: 3830186,
+        type: "imagery"
       },
-      mars: {
-        name: "火星",
-        defaultLayer: "mars3d"
+      googleLabels: {
+        name: "地名ラベル",
+        assetId: 3830185,
+        type: "imagery"
+      },
+      googleRoadmap: {
+        name: "道路地図",
+        assetId: 3830184,
+        type: "imagery"
+      },
+      googleSatellite: {
+        name: "衛星写真",
+        assetId: 3830182,
+        type: "imagery"
+      },
+      googleSatelliteLabels: {
+        name: "衛星写真＋ラベル",
+        assetId: 3830183,
+        type: "imagery"
+      },
+      google3d: {
+        name: "3D地図",
+        assetId: 2275207,
+        type: "tiles"
+      },
+      google3dLabels: {
+        name: "3D地図＋ラベル",
+        assetId: 2275207,
+        type: "tiles",
+        labelsAssetId: 3830185
       }
     };
-
- const LAYERS = {
-  bingAerial: {
-    name: "航空写真",
-    assetId: 2,
-    type: "imagery"
-  },
-  googleContour: {
-    name: "地形",
-    assetId: 3830186,
-    type: "imagery"
-  },
-  googleLabels: {
-    name: "地名ラベル",
-    assetId: 3830185,
-    type: "imagery"
-  },
-  googleRoadmap: {
-    name: "道路地図",
-    assetId: 3830184,
-    type: "imagery"
-  },
-  googleSatellite: {
-    name: "衛星写真",
-    assetId: 3830182,
-    type: "imagery"
-  },
-  googleSatelliteLabels: {
-    name: "衛星写真＋ラベル",
-    assetId: 3830183,
-    type: "imagery"
-  },
-  google3d: {
-    name: "3D地図",
-    assetId: 2275207,
-    type: "tiles"
-  },
-  google3dLabels: {
-    name: "3D地図＋ラベル",
-    assetId: 2275207,
-    type: "tiles",
-    labelsAssetId: 3830185
-  }
-};
 
     const $ = (id) => document.getElementById(id);
 
     let viewer = null;
     let ionGeocoder = null;
-    let activeBody = "earth";
     let activeLayerKey = "google3d";
     let currentTileset = null;
     let currentImageryLayer = null;
@@ -521,16 +492,12 @@
     }
 
     function renderInfo(state = "読み込み中") {
-      const body = BODIES[activeBody];
       const layer = LAYERS[activeLayerKey];
 
       $("infoContent").textContent =
-        `天体: ${body.name}\n` +
         `レイヤー: ${layer.name}\n` +
-        `Asset ID: ${layer.assetId}\n` +
-        `種類: ${layer.type === "imagery" ? "Imagery" : "3D Tiles"}\n` +
-        `フライト: ${activeBody === "earth" ? "利用可能" : "地球のみ"}\n` +
-        `自転: なし\n` +
+        `表示: ${layer.type === "imagery" ? "画像" : "3D地図"}\n` +
+        `フライト: 利用可能\n` +
         `状態: ${state}`;
     }
 
@@ -542,7 +509,7 @@
           viewer.scene.primitives.remove(currentTileset);
         }
       } catch (error) {
-        console.warn("前の3D Tilesを削除できませんでした:", error);
+        console.warn("前の3Dデータを削除できませんでした:", error);
       }
 
       currentTileset = null;
@@ -607,15 +574,7 @@
         stopFlight({ returnToSurface: false });
       }
 
-      if (activeLayerKey === "google3d" || activeLayerKey === "bingAerial" ||
-          activeLayerKey.startsWith("google")) {
-        showEarthView();
-        return;
-      }
-
-      if (currentTileset && focusTileset(currentTileset)) return;
-
-      setStatus("表示できる3D Tilesがありません。読み込み状態を確認してください。");
+      showEarthView();
     }
 
     // ---------------------------
@@ -632,11 +591,6 @@
 
     function startFlight() {
       if (!viewer) return;
-
-      if (activeBody !== "earth") {
-        setStatus("フライト機能は地球表示中のみ利用できます。");
-        return;
-      }
 
       const cartographic = Cesium.Cartographic.fromCartesian(
         viewer.camera.positionWC
@@ -686,7 +640,7 @@
       $("flightSpeed").textContent = formatFlightSpeed();
 
       lastFrameTime = performance.now();
-      setStatus("地球でフライト中です。Cキーでロケットモードに切り替えられます。");
+      setStatus("フライト中です。Cキーでロケットモードに切り替えられます。");
     }
 
     function stopFlight({ returnToSurface = true } = {}) {
@@ -694,7 +648,7 @@
 
       let surfaceView = null;
 
-      if (returnToSurface && viewer && activeBody === "earth") {
+      if (returnToSurface && viewer) {
         const cartographic = Cesium.Cartographic.fromCartesian(
           viewer.camera.positionWC
         );
@@ -820,7 +774,7 @@
       try {
         height = viewer.scene.sampleHeight(cartographic, undefined, 0.5);
       } catch (error) {
-        // 3D Tilesの高さが取得できない場合は楕円体面を使う
+        // 3Dデータの高さが取れない場合は楕円体面を使う
       }
 
       if (!Number.isFinite(height)) {
@@ -916,14 +870,12 @@
     }
 
     function moveWithFlightCollision(distance) {
-      if (!viewer || activeBody !== "earth" || distance <= 0) {
+      if (!viewer || distance <= 0) {
         return { contact: grounded, collided: false };
       }
 
       const camera = viewer.camera;
       const ellipsoid = Cesium.Ellipsoid.WGS84;
-
-      // ロケット時は長距離移動を細かく分割しすぎないようにする。
       const stepSize = rocketMode ? 10000 : 250;
       const maxSteps = rocketMode ? 64 : 512;
       const steps = Math.max(1, Math.min(maxSteps, Math.ceil(distance / stepSize)));
@@ -1059,7 +1011,7 @@
     }
 
     // ---------------------------
-    // 画像・3D Tiles読み込み
+    // 画像・3Dデータの読み込み
     // ---------------------------
 
     async function loadActiveLayer() {
@@ -1067,13 +1019,12 @@
 
       const requestId = ++tilesetGeneration;
       const layer = LAYERS[activeLayerKey];
-      const isEarth = layer.body === "earth";
 
       removeCurrentTileset();
       removeCurrentImageryLayer();
 
       viewer.scene.globe.show = true;
-      viewer.scene.skyAtmosphere.show = isEarth;
+      viewer.scene.skyAtmosphere.show = true;
 
       setStatus(`${layer.name}を読み込み中…`);
       renderInfo("データ読み込み中");
@@ -1096,13 +1047,23 @@
           viewer.scene.requestRender();
 
           setStatus(`${layer.name}を表示しています。`);
-          renderInfo("画像レイヤーの読み込み完了");
+          renderInfo("読み込み完了");
           return;
         }
 
-        const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(
+        // ラベル画像が必要な場合は、3Dデータと並行して読み込む。
+        const tilesetPromise = Cesium.Cesium3DTileset.fromIonAssetId(
           layer.assetId
         );
+
+        const labelsPromise = layer.labelsAssetId
+          ? Cesium.IonImageryProvider.fromAssetId(layer.labelsAssetId)
+          : Promise.resolve(null);
+
+        const [tileset, labelsProvider] = await Promise.all([
+          tilesetPromise,
+          labelsPromise
+        ]);
 
         if (requestId !== tilesetGeneration) {
           if (!tileset.isDestroyed()) tileset.destroy();
@@ -1114,73 +1075,51 @@
 
         if (tileset.tileFailed) {
           tileset.tileFailed.addEventListener((event) => {
-            console.error(`${layer.name}のタイル読み込み失敗:`, event);
+            console.error("3Dデータの読み込みに失敗しました:", event);
           });
+        }
+
+        if (labelsProvider) {
+          currentImageryLayer =
+            viewer.imageryLayers.addImageryProvider(labelsProvider);
         }
 
         viewer.scene.primitives.add(tileset);
         currentTileset = tileset;
 
-        // 3D Tilesを表示するときは楕円体を隠す。
-        viewer.scene.globe.show = false;
-        viewer.scene.skyAtmosphere.show = isEarth;
+        // ラベル画像を使うときは地球儀を表示し、画像レイヤーを重ねる。
+        // 通常の3D表示では地球儀を隠して3Dデータだけを表示する。
+        viewer.scene.globe.show = Boolean(labelsProvider);
+        viewer.scene.skyAtmosphere.show = true;
 
-        if (isEarth) {
-          showEarthView();
-        } else if (!focusTileset(tileset)) {
-          setStatus(
-            `${layer.name}は読み込めましたが、表示範囲を取得できません。`
-          );
-        }
-
+        showEarthView();
         viewer.scene.requestRender();
-        setStatus(`${BODIES[layer.body].name}を表示しています。`);
-        renderInfo("3Dデータの読み込み完了");
+
+        setStatus(`${layer.name}を表示しています。`);
+        renderInfo("読み込み完了");
       } catch (error) {
         if (requestId !== tilesetGeneration) return;
 
-        console.error(
-          `${layer.name}の読み込みエラー。Asset ID: ${layer.assetId}`,
-          error
-        );
+        console.error(`${layer.name}の読み込みエラー:`, error);
+
+        removeCurrentTileset();
+        removeCurrentImageryLayer();
 
         viewer.scene.globe.show = true;
-        viewer.scene.skyAtmosphere.show = isEarth;
+        viewer.scene.skyAtmosphere.show = true;
 
         const details = getErrorDetails(error);
         const authHint = looksLikeAuthError(error)
-          ? "\nCesium ionトークンが無効、期限切れ、またはAssetへのアクセス権がありません。"
+          ? "\nCesium ionのトークンまたはデータへのアクセス権を確認してください。"
           : "";
 
         setStatus(
           `${layer.name}を読み込めません。\n` +
-          `Asset ID: ${layer.assetId}\n` +
-          `${details}${authHint}\n` +
-          "Cesium ionのトークンとAssetの利用権限を確認してください。"
+          `${details}${authHint}`
         );
 
-        renderInfo(`データ読み込み失敗: ${details}`);
+        renderInfo(`読み込み失敗: ${details}`);
       }
-    }
-
-    async function switchBody(bodyKey) {
-      if (!Object.prototype.hasOwnProperty.call(BODIES, bodyKey) || !viewer) {
-        return;
-      }
-
-      if (flightMode) {
-        stopFlight({ returnToSurface: false });
-      }
-
-      $("infoPanel").hidden = true;
-
-      activeBody = bodyKey;
-      activeLayerKey = BODIES[bodyKey].defaultLayer;
-
-      $("bodySelect").value = bodyKey;
-      $("layerSelect").value = activeLayerKey;
-
-      await loadActiveLayer();
     }
 
     async function switchLayer(layerKey) {
@@ -1193,12 +1132,8 @@
       }
 
       $("infoPanel").hidden = true;
-
       activeLayerKey = layerKey;
-      activeBody = LAYERS[layerKey].body;
-
       $("layerSelect").value = layerKey;
-      $("bodySelect").value = activeBody;
 
       await loadActiveLayer();
     }
@@ -1237,10 +1172,6 @@
           return;
         }
 
-        if (activeBody !== "earth") {
-          await switchBody("earth");
-        }
-
         const result = results[0];
 
         if (result.destination) {
@@ -1264,10 +1195,6 @@
     // ---------------------------
 
     function setupControls() {
-      $("bodySelect").addEventListener("change", (event) => {
-        switchBody(event.target.value);
-      });
-
       $("layerSelect").addEventListener("change", (event) => {
         switchLayer(event.target.value);
       });
@@ -1493,17 +1420,17 @@
     async function start() {
       if (!window.Cesium) {
         setStatus(
-          "CesiumJSを読み込めません。ネット接続とCesiumJSの配信URLを確認してください。"
+          "CesiumJSを読み込めません。ネット接続と配信URLを確認してください。"
         );
         return;
       }
 
-      setStatus("Cesium ionトークンを取得中…");
+      setStatus("トークンを取得中…");
 
       try {
         Cesium.Ion.defaultAccessToken = await fetchIonToken();
       } catch (error) {
-        console.error("Cesium ionトークン取得エラー:", error);
+        console.error("トークン取得エラー:", error);
         setStatus(
           `トークンを取得できません。\n${getErrorDetails(error)}\n` +
           "/api/cesium-token とサーバー側の環境変数を確認してください。"
@@ -1513,7 +1440,6 @@
 
       try {
         viewer = new Cesium.Viewer("cesiumContainer", {
-          // 既定の画像レイヤーは使わない。
           baseLayer: false,
           terrainProvider: new Cesium.EllipsoidTerrainProvider(),
           animation: false,
@@ -1569,7 +1495,6 @@
         updateFlight(deltaSeconds);
       });
 
-      $("bodySelect").value = activeBody;
       $("layerSelect").value = activeLayerKey;
 
       showEarthView();
