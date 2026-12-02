@@ -306,20 +306,19 @@
       </select>
     </div>
 
-    <div class="layer-picker">
-      <label for="layerSelect">レイヤー</label>
-      <select id="layerSelect" aria-label="表示するレイヤー">
-        <option value="bingAerial">2 - Bing Maps Aerial Ortho Imagery</option>
-        <option value="mars3d">3644333 - Cesium Mars 3D Tiles</option>
-        <option value="moon3d">2684829 - Cesium Moon 3D Tiles</option>
-        <option value="googleContour">3830186 - Google Maps 2D Contour Ortho Imagery</option>
-        <option value="googleLabels">3830185 - Google Maps 2D Labels Only Ortho Imagery</option>
-        <option value="googleRoadmap">3830184 - Google Maps 2D Roadmap Ortho Imagery</option>
-        <option value="googleSatellite">3830182 - Google Maps 2D Satellite Ortho Imagery</option>
-        <option value="googleSatelliteLabels">3830183 - Google Maps 2D Satellite with Labels Ortho Imagery</option>
-        <option value="google3d">2275207 - Google Photorealistic 3D Tiles Mesh</option>
-      </select>
-    </div>
+ <div class="layer-picker">
+  <label for="layerSelect">レイヤー</label>
+  <select id="layerSelect" aria-label="表示するレイヤー">
+    <option value="bingAerial">航空写真</option>
+    <option value="googleContour">地形</option>
+    <option value="googleLabels">地名ラベル</option>
+    <option value="googleRoadmap">道路地図</option>
+    <option value="googleSatellite">衛星写真</option>
+    <option value="googleSatelliteLabels">衛星写真＋ラベル</option>
+    <option value="google3d">3D地図</option>
+    <option value="google3dLabels">3D地図＋ラベル</option>
+  </select>
+</div>
 
     <form id="searchForm" class="search-form" role="search">
       <input
@@ -389,62 +388,49 @@
       }
     };
 
-    const LAYERS = {
-      bingAerial: {
-        name: "Bing Maps Aerial Ortho Imagery",
-        assetId: 2,
-        type: "imagery",
-        body: "earth"
-      },
-      mars3d: {
-        name: "Cesium Mars 3D Tiles",
-        assetId: 3644333,
-        type: "tiles",
-        body: "mars"
-      },
-      moon3d: {
-        name: "Cesium Moon 3D Tiles",
-        assetId: 2684829,
-        type: "tiles",
-        body: "moon"
-      },
-      googleContour: {
-        name: "Google Maps 2D Contour Ortho Imagery",
-        assetId: 3830186,
-        type: "imagery",
-        body: "earth"
-      },
-      googleLabels: {
-        name: "Google Maps 2D Labels Only Ortho Imagery",
-        assetId: 3830185,
-        type: "imagery",
-        body: "earth"
-      },
-      googleRoadmap: {
-        name: "Google Maps 2D Roadmap Ortho Imagery",
-        assetId: 3830184,
-        type: "imagery",
-        body: "earth"
-      },
-      googleSatellite: {
-        name: "Google Maps 2D Satellite Ortho Imagery",
-        assetId: 3830182,
-        type: "imagery",
-        body: "earth"
-      },
-      googleSatelliteLabels: {
-        name: "Google Maps 2D Satellite with Labels Ortho Imagery",
-        assetId: 3830183,
-        type: "imagery",
-        body: "earth"
-      },
-      google3d: {
-        name: "Google Photorealistic 3D Tiles Mesh",
-        assetId: 2275207,
-        type: "tiles",
-        body: "earth"
-      }
-    };
+ const LAYERS = {
+  bingAerial: {
+    name: "航空写真",
+    assetId: 2,
+    type: "imagery"
+  },
+  googleContour: {
+    name: "地形",
+    assetId: 3830186,
+    type: "imagery"
+  },
+  googleLabels: {
+    name: "地名ラベル",
+    assetId: 3830185,
+    type: "imagery"
+  },
+  googleRoadmap: {
+    name: "道路地図",
+    assetId: 3830184,
+    type: "imagery"
+  },
+  googleSatellite: {
+    name: "衛星写真",
+    assetId: 3830182,
+    type: "imagery"
+  },
+  googleSatelliteLabels: {
+    name: "衛星写真＋ラベル",
+    assetId: 3830183,
+    type: "imagery"
+  },
+  google3d: {
+    name: "3D地図",
+    assetId: 2275207,
+    type: "tiles"
+  },
+  google3dLabels: {
+    name: "3D地図＋ラベル",
+    assetId: 2275207,
+    type: "tiles",
+    labelsAssetId: 3830185
+  }
+};
 
     const $ = (id) => document.getElementById(id);
 
