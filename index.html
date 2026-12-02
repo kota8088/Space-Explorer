@@ -298,12 +298,10 @@
       <select id="layerSelect" aria-label="表示するレイヤー">
         <option value="bingAerial">航空写真</option>
         <option value="googleContour">地形</option>
-        <option value="googleLabels">地名ラベル</option>
         <option value="googleRoadmap">道路地図</option>
         <option value="googleSatellite">衛星写真</option>
         <option value="googleSatelliteLabels">衛星写真＋ラベル</option>
         <option value="google3d">3D地図</option>
-        <option value="google3dLabels">3D地図＋ラベル</option>
       </select>
     </div>
 
@@ -371,11 +369,6 @@
         assetId: 3830186,
         type: "imagery"
       },
-      googleLabels: {
-        name: "地名ラベル",
-        assetId: 3830185,
-        type: "imagery"
-      },
       googleRoadmap: {
         name: "道路地図",
         assetId: 3830184,
@@ -395,12 +388,6 @@
         name: "3D地図",
         assetId: 2275207,
         type: "tiles"
-      },
-      google3dLabels: {
-        name: "3D地図＋ラベル",
-        assetId: 2275207,
-        type: "tiles",
-        labelsAssetId: 3830185
       }
     };
 
@@ -539,32 +526,6 @@
         },
         duration: 1.2
       });
-    }
-
-    function focusTileset(tileset) {
-      if (!viewer || !tileset) return false;
-
-      const sphere = tileset.boundingSphere;
-
-      if (
-        !sphere ||
-        !sphere.center ||
-        !Number.isFinite(sphere.radius) ||
-        sphere.radius <= 0
-      ) {
-        return false;
-      }
-
-      viewer.camera.flyToBoundingSphere(sphere, {
-        duration: 1.4,
-        offset: new Cesium.HeadingPitchRange(
-          0,
-          Cesium.Math.toRadians(-25),
-          Math.max(sphere.radius * 2.8, 1000)
-        )
-      });
-
-      return true;
     }
 
     function goHome() {
@@ -1051,19 +1012,11 @@
           return;
         }
 
-        // ラベル画像が必要な場合は、3Dデータと並行して読み込む。
-        const tilesetPromise = Cesium.Cesium3DTileset.fromIonAssetId(
+        // 3D地図には画像ラベルを重ねない。
+        // 画像ラベルを重ねると3Dタイル上で貼り付いたように見えるため。
+        const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(
           layer.assetId
         );
-
-        const labelsPromise = layer.labelsAssetId
-          ? Cesium.IonImageryProvider.fromAssetId(layer.labelsAssetId)
-          : Promise.resolve(null);
-
-        const [tileset, labelsProvider] = await Promise.all([
-          tilesetPromise,
-          labelsPromise
-        ]);
 
         if (requestId !== tilesetGeneration) {
           if (!tileset.isDestroyed()) tileset.destroy();
@@ -1079,17 +1032,11 @@
           });
         }
 
-        if (labelsProvider) {
-          currentImageryLayer =
-            viewer.imageryLayers.addImageryProvider(labelsProvider);
-        }
-
         viewer.scene.primitives.add(tileset);
         currentTileset = tileset;
 
-        // ラベル画像を使うときは地球儀を表示し、画像レイヤーを重ねる。
-        // 通常の3D表示では地球儀を隠して3Dデータだけを表示する。
-        viewer.scene.globe.show = Boolean(labelsProvider);
+        // 3Dデータのみを表示し、地球儀側の画像レイヤーは非表示にする。
+        viewer.scene.globe.show = false;
         viewer.scene.skyAtmosphere.show = true;
 
         showEarthView();
