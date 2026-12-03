@@ -436,7 +436,6 @@
       場所を検索してから周辺施設を取得できます。
     </div>
   </aside>
-
 <script>
 "use strict";
 
@@ -501,7 +500,7 @@ const pressedKeys = new Set();
 const mouseSensitivity = 0.002;
 const NORMAL_MAX_SPEED = 12000;
 const BOOST_MAX_SPEED = 30000;
-const ROCKET_MODE_MAX_SPEED = 50000;
+const ROCKET_MODE_MAX_SPEED = 1000000;
 const ROCKET_MODE_ACCELERATION = 5000;
 
 const MAX_CAMERA_PITCH = Cesium.Math.toRadians(90);
@@ -1882,7 +1881,7 @@ function setupFlightInput() {
 
       setStatus(
         rocketMode
-          ? "ロケットモードです。Wキーで最大50 km/sまで加速します。"
+          ? "ロケットモードです。Wキーで加速度5000 m/s²のまま最大1000 km/sまで加速します。"
           : "通常の飛行モードに戻りました。"
       );
 
