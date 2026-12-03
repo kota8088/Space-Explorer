@@ -501,8 +501,10 @@
     const mouseSensitivity = 0.002;
     const NORMAL_MAX_SPEED = 12000;
     const BOOST_MAX_SPEED = 30000;
-    const ROCKET_MODE_MAX_SPEED = 10_000_000;
-    const ROCKET_MODE_ACCELERATION = 500_000;
+
+    // ロケットモードの速度と加速度を抑える
+    const ROCKET_MODE_MAX_SPEED = 50_000;
+    const ROCKET_MODE_ACCELERATION = 5_000;
 
     const MAX_CAMERA_PITCH = Cesium.Math.toRadians(90);
     const ROLL_LEVELING_SPEED = 3.5;
@@ -574,7 +576,7 @@
       $("infoContent").textContent =
         `レイヤー: ${layer.name}\n` +
         `表示: ${layer.type === "imagery" ? "画像" : "3D地図"}\n` +
-        `場所検索: Photon API\n` +
+        `場所検索: Photon API（失敗時は代替検索）\n` +
         `周辺施設: Overpass API\n` +
         `フライト: 利用可能\n` +
         `状態: ${state}`;
@@ -882,8 +884,11 @@
 
       const camera = viewer.camera;
       const ellipsoid = Cesium.Ellipsoid.WGS84;
-      const maxSteps = rocketMode ? 64 : 128;
-      const stepSize = rocketMode ? 10000 : 250;
+
+      // ロケットモード時の地上移動を細かくし、移動の飛びを抑制
+      const stepSize = rocketMode ? 1000 : 250;
+      const maxSteps = rocketMode ? 128 : 512;
+
       const steps = Math.max(1, Math.min(maxSteps, Math.ceil(distance / stepSize)));
       const stepDistance = distance / steps;
 
@@ -929,8 +934,11 @@
 
       const camera = viewer.camera;
       const ellipsoid = Cesium.Ellipsoid.WGS84;
-      const stepSize = rocketMode ? 10000 : 250;
-      const maxSteps = rocketMode ? 64 : 512;
+
+      // ロケットモード時の移動ステップを細かくして地面判定を安定化
+      const stepSize = rocketMode ? 1000 : 250;
+      const maxSteps = rocketMode ? 128 : 512;
+
       const steps = Math.max(1, Math.min(maxSteps, Math.ceil(distance / stepSize)));
       const stepDistance = distance / steps;
       let collided = false;
@@ -1215,6 +1223,76 @@
       return Array.isArray(data.features) ? data.features : [];
     }
 
+    // Photonが失敗した場合、Nominatimを使って検索する
+    async function fetchLocationResults(query) {
+      let photonError = null;
+
+      try {
+        const results = await fetchPhotonResults(query);
+
+        if (results.length) {
+          return results;
+        }
+      } catch (error) {
+        photonError = error;
+        console.warn("Photon検索に失敗。別の検索APIを試します:", error);
+      }
+
+      try {
+        const url = new URL("https://nominatim.openstreetmap.org/search");
+        url.searchParams.set("q", query);
+        url.searchParams.set("format", "jsonv2");
+        url.searchParams.set("addressdetails", "1");
+        url.searchParams.set("limit", "7");
+
+        const response = await fetch(url, {
+          headers: { "Accept": "application/json" }
+        });
+
+        if (!response.ok) {
+          throw new Error(`代替検索APIの応答: HTTP ${response.status}`);
+        }
+
+        const results = await response.json();
+
+        return results.map((item) => {
+          const address = item.address || {};
+          const city =
+            address.city ||
+            address.town ||
+            address.village ||
+            address.municipality ||
+            address.county ||
+            "";
+
+          return {
+            properties: {
+              name: item.name || item.display_name || "名称不明",
+              street: address.road || "",
+              city,
+              state: address.state || "",
+              country: address.country || ""
+            },
+            geometry: {
+              type: "Point",
+              coordinates: [Number(item.lon), Number(item.lat)]
+            }
+          };
+        });
+      } catch (fallbackError) {
+        console.error("代替検索APIにも失敗:", fallbackError);
+
+        const photonDetails = photonError
+          ? getErrorDetails(photonError)
+          : "検索結果がありません";
+
+        throw new Error(
+          `Photon: ${photonDetails} / ` +
+          `代替API: ${getErrorDetails(fallbackError)}`
+        );
+      }
+    }
+
     function selectPhotonResult(feature) {
       const coordinates = feature?.geometry?.coordinates;
 
@@ -1321,7 +1399,13 @@
       try {
         const results = await fetchPhotonResults(query, controller.signal);
 
-        if (controller.signal.aborted) return;
+        // 古い検索結果が新しい入力を上書きしないようにする
+        if (
+          controller.signal.aborted ||
+          query !== $("searchInput").value.trim()
+        ) {
+          return;
+        }
 
         suggestionResults = results;
         suggestionQuery = query;
@@ -1357,7 +1441,7 @@
         if (suggestionQuery === query && suggestionResults.length > 0) {
           results = suggestionResults;
         } else {
-          results = await fetchPhotonResults(query);
+          results = await fetchLocationResults(query);
         }
 
         if (!results.length) {
@@ -1367,7 +1451,7 @@
 
         selectPhotonResult(results[0]);
       } catch (error) {
-        console.error("Photon場所検索エラー:", error);
+        console.error("場所検索エラー:", error);
         setStatus(`場所を検索できません。\n${getErrorDetails(error)}`);
       } finally {
         $("searchButton").disabled = false;
@@ -1785,6 +1869,11 @@
         if (key === "c" && !event.repeat) {
           rocketMode = !rocketMode;
 
+          // ロケットモード解除時に通常モードの速度上限へ戻す
+          if (!rocketMode) {
+            flightSpeed = Math.min(flightSpeed, NORMAL_MAX_SPEED);
+          }
+
           $("flightState").textContent = grounded
             ? "地表に接地・地上移動中"
             : rocketMode
@@ -1793,7 +1882,7 @@
 
           setStatus(
             rocketMode
-              ? "ロケットモードです。Wキーで最大10,000 km/sまで加速します。"
+              ? "ロケットモードです。Wキーで最大50 km/sまで加速します。"
               : "通常の飛行モードに戻りました。"
           );
 
