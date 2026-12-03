@@ -98,7 +98,10 @@
       gap: 7px;
     }
 
-    .search-form { min-width: 230px; }
+    .search-form {
+      position: relative;
+      min-width: 230px;
+    }
 
     .search-form input {
       min-width: 0;
@@ -106,6 +109,51 @@
     }
 
     .search-form button { background: #17314c; }
+
+    .suggestions {
+      position: absolute;
+      z-index: 20;
+      top: calc(100% + 5px);
+      left: 0;
+      width: min(420px, calc(100vw - 24px));
+      max-height: min(55vh, 360px);
+      overflow: auto;
+      padding: 5px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(11, 18, 31, .98);
+      box-shadow: 0 12px 35px rgba(0, 0, 0, .4);
+    }
+
+    .suggestions[hidden] { display: none; }
+
+    .suggestion-item {
+      display: block;
+      width: 100%;
+      padding: 9px 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      text-align: left;
+      white-space: normal;
+    }
+
+    .suggestion-item:hover,
+    .suggestion-item:focus {
+      background: rgba(118, 186, 255, .15);
+    }
+
+    .suggestion-name {
+      display: block;
+      color: var(--text);
+    }
+
+    .suggestion-detail {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 12px;
+    }
 
     .layer-picker label {
       color: var(--muted);
@@ -180,6 +228,26 @@
       font-size: 12px;
       overflow-wrap: anywhere;
       white-space: pre-wrap;
+    }
+
+    #poiContent {
+      max-height: min(60vh, 480px);
+      overflow: auto;
+    }
+
+    .poi-item {
+      display: block;
+      width: 100%;
+      margin-top: 6px;
+      padding: 8px 10px;
+      text-align: left;
+      white-space: normal;
+    }
+
+    .poi-item small {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
     }
 
     #flightHud {
@@ -301,20 +369,24 @@
         <option value="googleRoadmap">道路地図</option>
         <option value="googleSatellite">衛星写真</option>
         <option value="googleSatelliteLabels">衛星写真＋ラベル</option>
-        <option value="google3d">3D地図</option>
+        <option value="google3d">Google Photorealistic 3D Tiles</option>
       </select>
     </div>
 
-    <form id="searchForm" class="search-form" role="search">
+    <form id="searchForm" class="search-form" role="search" autocomplete="off">
       <input
         id="searchInput"
         type="search"
         placeholder="場所を検索（例：東京駅）"
-        aria-label="検索する場所">
+        aria-label="検索する場所"
+        aria-autocomplete="list"
+        aria-controls="searchSuggestions">
       <button id="searchButton" type="submit">検索</button>
+      <div id="searchSuggestions" class="suggestions" role="listbox" hidden></div>
     </form>
 
     <div class="top-actions">
+      <button type="button" id="poiButton">周辺施設</button>
       <button type="button" id="homeButton">全体表示</button>
       <button type="button" id="flightButton">飛行開始</button>
       <button type="button" id="infoButton">情報</button>
@@ -355,6 +427,16 @@
     <div id="infoContent" class="subtle"></div>
   </aside>
 
+  <aside id="poiPanel" class="panel" hidden>
+    <div class="panel-heading">
+      <strong>周辺施設</strong>
+      <button type="button" id="closePoi" aria-label="閉じる">×</button>
+    </div>
+    <div id="poiContent" class="subtle">
+      場所を検索してから周辺施設を取得できます。
+    </div>
+  </aside>
+
   <script>
     "use strict";
 
@@ -385,7 +467,7 @@
         type: "imagery"
       },
       google3d: {
-        name: "3D地図",
+        name: "Google Photorealistic 3D Tiles",
         assetId: 2275207,
         type: "tiles"
       }
@@ -394,11 +476,19 @@
     const $ = (id) => document.getElementById(id);
 
     let viewer = null;
-    let ionGeocoder = null;
     let activeLayerKey = "google3d";
     let currentTileset = null;
     let currentImageryLayer = null;
     let tilesetGeneration = 0;
+
+    let suggestionResults = [];
+    let suggestionQuery = "";
+    let suggestionAbortController = null;
+    let suggestionTimer = null;
+
+    let searchMarker = null;
+    let lastSearchCoordinate = null;
+    let poiDataSource = null;
 
     let flightMode = false;
     let rocketMode = false;
@@ -484,6 +574,8 @@
       $("infoContent").textContent =
         `レイヤー: ${layer.name}\n` +
         `表示: ${layer.type === "imagery" ? "画像" : "3D地図"}\n` +
+        `場所検索: Photon API\n` +
+        `周辺施設: Overpass API\n` +
         `フライト: 利用可能\n` +
         `状態: ${state}`;
     }
@@ -1012,8 +1104,6 @@
           return;
         }
 
-        // 3D地図には画像ラベルを重ねない。
-        // 画像ラベルを重ねると3Dタイル上で貼り付いたように見えるため。
         const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(
           layer.assetId
         );
@@ -1035,7 +1125,6 @@
         viewer.scene.primitives.add(tileset);
         currentTileset = tileset;
 
-        // 3Dデータのみを表示し、地球儀側の画像レイヤーは非表示にする。
         viewer.scene.globe.show = false;
         viewer.scene.skyAtmosphere.show = true;
 
@@ -1086,8 +1175,164 @@
     }
 
     // ---------------------------
-    // 場所検索
+    // Photon場所検索・予測候補
     // ---------------------------
+
+    function hideSuggestions() {
+      $("searchSuggestions").hidden = true;
+      $("searchSuggestions").replaceChildren();
+    }
+
+    function getPhotonPlaceName(feature) {
+      const p = feature.properties || {};
+      return p.name || p.street || p.city || p.county || p.state || "名称不明";
+    }
+
+    function getPhotonPlaceDetail(feature) {
+      const p = feature.properties || {};
+      return [p.street, p.city, p.state, p.country]
+        .filter(Boolean)
+        .filter((value, index, array) => array.indexOf(value) === index)
+        .join("、");
+    }
+
+    async function fetchPhotonResults(query, signal) {
+      const url = new URL("https://photon.komoot.io/api/");
+      url.searchParams.set("q", query);
+      url.searchParams.set("lang", "ja");
+      url.searchParams.set("limit", "7");
+
+      const response = await fetch(url, {
+        signal,
+        headers: { "Accept": "application/json" }
+      });
+
+      if (!response.ok) {
+        throw new Error(`Photon APIの応答: HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      return Array.isArray(data.features) ? data.features : [];
+    }
+
+    function selectPhotonResult(feature) {
+      const coordinates = feature?.geometry?.coordinates;
+
+      if (!Array.isArray(coordinates) || coordinates.length < 2) {
+        setStatus("検索結果から座標を取得できませんでした。");
+        return;
+      }
+
+      const [longitude, latitude] = coordinates;
+
+      if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
+        setStatus("検索結果の座標が不正です。");
+        return;
+      }
+
+      if (flightMode) {
+        stopFlight({ returnToSurface: false });
+      }
+
+      lastSearchCoordinate = { longitude, latitude };
+
+      if (searchMarker) {
+        viewer.entities.remove(searchMarker);
+      }
+
+      searchMarker = viewer.entities.add({
+        position: Cesium.Cartesian3.fromDegrees(longitude, latitude, 0),
+        point: {
+          pixelSize: 12,
+          color: Cesium.Color.fromCssColorString("#76baff"),
+          outlineColor: Cesium.Color.WHITE,
+          outlineWidth: 2,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        }
+      });
+
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(longitude, latitude, 12000),
+        duration: 1.5
+      });
+
+      const name = getPhotonPlaceName(feature);
+      $("searchInput").value = name;
+      hideSuggestions();
+      setStatus(`「${name}」を表示しています。周辺施設ボタンで近くのPOIを検索できます。`);
+    }
+
+    function renderSuggestions(features) {
+      const container = $("searchSuggestions");
+      container.replaceChildren();
+
+      if (!features.length) {
+        hideSuggestions();
+        return;
+      }
+
+      for (const feature of features) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "suggestion-item";
+        button.setAttribute("role", "option");
+
+        const name = document.createElement("span");
+        name.className = "suggestion-name";
+        name.textContent = getPhotonPlaceName(feature);
+
+        const detailText = getPhotonPlaceDetail(feature);
+        button.appendChild(name);
+
+        if (detailText) {
+          const detail = document.createElement("span");
+          detail.className = "suggestion-detail";
+          detail.textContent = detailText;
+          button.appendChild(detail);
+        }
+
+        button.addEventListener("click", () => {
+          selectPhotonResult(feature);
+        });
+
+        container.appendChild(button);
+      }
+
+      container.hidden = false;
+    }
+
+    async function updateSuggestions() {
+      const query = $("searchInput").value.trim();
+
+      if (query.length < 2) {
+        suggestionResults = [];
+        suggestionQuery = "";
+        hideSuggestions();
+        return;
+      }
+
+      if (suggestionAbortController) {
+        suggestionAbortController.abort();
+      }
+
+      const controller = new AbortController();
+      suggestionAbortController = controller;
+
+      try {
+        const results = await fetchPhotonResults(query, controller.signal);
+
+        if (controller.signal.aborted) return;
+
+        suggestionResults = results;
+        suggestionQuery = query;
+        renderSuggestions(results);
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          console.warn("Photon候補検索エラー:", error);
+          hideSuggestions();
+        }
+      }
+    }
 
     async function searchLocation(event) {
       event.preventDefault();
@@ -1099,11 +1344,6 @@
         return;
       }
 
-      if (!ionGeocoder) {
-        setStatus("場所検索を初期化できていません。");
-        return;
-      }
-
       if (flightMode) {
         stopFlight({ returnToSurface: false });
       }
@@ -1112,28 +1352,226 @@
       setStatus(`「${query}」を検索中…`);
 
       try {
-        const results = await ionGeocoder.geocode(query);
+        let results;
 
-        if (!results || results.length === 0) {
+        if (suggestionQuery === query && suggestionResults.length > 0) {
+          results = suggestionResults;
+        } else {
+          results = await fetchPhotonResults(query);
+        }
+
+        if (!results.length) {
           setStatus(`「${query}」の場所が見つかりませんでした。`);
           return;
         }
 
-        const result = results[0];
-
-        if (result.destination) {
-          viewer.camera.flyTo({
-            destination: result.destination,
-            duration: 1.5
-          });
-        }
-
-        setStatus(`「${result.displayName || query}」を表示しています。`);
+        selectPhotonResult(results[0]);
       } catch (error) {
-        console.error("場所検索エラー:", error);
+        console.error("Photon場所検索エラー:", error);
         setStatus(`場所を検索できません。\n${getErrorDetails(error)}`);
       } finally {
         $("searchButton").disabled = false;
+      }
+    }
+
+    // ---------------------------
+    // Overpass API 周辺施設検索
+    // ---------------------------
+
+    function getPoiCoordinate(element) {
+      if (Number.isFinite(element.lat) && Number.isFinite(element.lon)) {
+        return {
+          latitude: element.lat,
+          longitude: element.lon
+        };
+      }
+
+      if (
+        Number.isFinite(element.center?.lat) &&
+        Number.isFinite(element.center?.lon)
+      ) {
+        return {
+          latitude: element.center.lat,
+          longitude: element.center.lon
+        };
+      }
+
+      return null;
+    }
+
+    function getPoiCategory(tags = {}) {
+      for (const key of ["amenity", "shop", "tourism", "leisure"]) {
+        if (tags[key]) return `${key}: ${tags[key]}`;
+      }
+
+      return "施設";
+    }
+
+    async function fetchOverpass(query) {
+      const endpoints = [
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+      ];
+
+      let lastError = null;
+
+      for (const endpoint of endpoints) {
+        try {
+          const url = `${endpoint}?data=${encodeURIComponent(query)}`;
+          const response = await fetch(url, {
+            headers: { "Accept": "application/json" }
+          });
+
+          if (!response.ok) {
+            throw new Error(`Overpass APIの応答: HTTP ${response.status}`);
+          }
+
+          return await response.json();
+        } catch (error) {
+          lastError = error;
+          console.warn(`Overpass APIに接続できません (${endpoint}):`, error);
+        }
+      }
+
+      throw lastError || new Error("Overpass APIに接続できません。");
+    }
+
+    function renderPoiList(elements) {
+      const content = $("poiContent");
+      content.replaceChildren();
+
+      const seen = new Set();
+      const usable = elements
+        .map((element) => {
+          const tags = element.tags || {};
+          const coordinate = getPoiCoordinate(element);
+          return { element, tags, coordinate };
+        })
+        .filter((item) => {
+          if (!item.coordinate || !item.tags.name) return false;
+
+          const key = `${item.element.type}-${item.element.id}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+
+      if (!usable.length) {
+        content.textContent = "周辺施設が見つかりませんでした。";
+        setStatus("周辺施設が見つかりませんでした。");
+        return;
+      }
+
+      for (const item of usable) {
+        const { element, tags, coordinate } = item;
+        const name = tags.name;
+        const category = getPoiCategory(tags);
+
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "poi-item";
+
+        const title = document.createElement("span");
+        title.textContent = name;
+
+        const detail = document.createElement("small");
+        detail.textContent = category;
+
+        button.append(title, detail);
+        button.addEventListener("click", () => {
+          viewer.camera.flyTo({
+            destination: Cesium.Cartesian3.fromDegrees(
+              coordinate.longitude,
+              coordinate.latitude,
+              1200
+            ),
+            duration: 1
+          });
+        });
+
+        content.appendChild(button);
+
+        poiDataSource.entities.add({
+          id: `osm-${element.type}-${element.id}`,
+          name,
+          position: Cesium.Cartesian3.fromDegrees(
+            coordinate.longitude,
+            coordinate.latitude,
+            0
+          ),
+          point: {
+            pixelSize: 8,
+            color: Cesium.Color.fromCssColorString("#ffcc66"),
+            outlineColor: Cesium.Color.BLACK,
+            outlineWidth: 1,
+            disableDepthTestDistance: Number.POSITIVE_INFINITY
+          }
+        });
+      }
+
+      setStatus(`${usable.length}件の周辺施設を表示しています。`);
+    }
+
+    async function searchNearbyPois() {
+      if (!viewer) return;
+
+      let center = lastSearchCoordinate;
+
+      if (!center) {
+        const cartographic = Cesium.Cartographic.fromCartesian(
+          viewer.camera.positionWC
+        );
+
+        if (!cartographic || cartographic.height > 500000) {
+          setStatus("先に検索欄から場所を検索してください。");
+          return;
+        }
+
+        center = {
+          longitude: Cesium.Math.toDegrees(cartographic.longitude),
+          latitude: Cesium.Math.toDegrees(cartographic.latitude)
+        };
+      }
+
+      if (flightMode) {
+        stopFlight({ returnToSurface: false });
+      }
+
+      $("poiButton").disabled = true;
+      $("poiPanel").hidden = false;
+      $("poiContent").textContent = "周辺施設を検索中…";
+      setStatus("Overpass APIで周辺施設を検索中…");
+
+      try {
+        if (!poiDataSource) {
+          poiDataSource = new Cesium.CustomDataSource("周辺施設");
+          await viewer.dataSources.add(poiDataSource);
+        }
+
+        poiDataSource.entities.removeAll();
+
+        const radius = 1000;
+        const lat = center.latitude;
+        const lon = center.longitude;
+
+        const query =
+          `[out:json][timeout:20];` +
+          `(` +
+          `nwr(around:${radius},${lat},${lon})[amenity][name];` +
+          `nwr(around:${radius},${lat},${lon})[shop][name];` +
+          `nwr(around:${radius},${lat},${lon})[tourism][name];` +
+          `nwr(around:${radius},${lat},${lon})[leisure][name];` +
+          `);out center tags 100;`;
+
+        const data = await fetchOverpass(query);
+        renderPoiList(Array.isArray(data.elements) ? data.elements : []);
+      } catch (error) {
+        console.error("周辺施設検索エラー:", error);
+        $("poiContent").textContent =
+          `周辺施設を取得できませんでした。\n${getErrorDetails(error)}`;
+        setStatus(`周辺施設を取得できません。\n${getErrorDetails(error)}`);
+      } finally {
+        $("poiButton").disabled = false;
       }
     }
 
@@ -1147,6 +1585,27 @@
       });
 
       $("searchForm").addEventListener("submit", searchLocation);
+
+      $("searchInput").addEventListener("input", () => {
+        suggestionResults = [];
+        suggestionQuery = "";
+
+        clearTimeout(suggestionTimer);
+        suggestionTimer = setTimeout(updateSuggestions, 300);
+      });
+
+      $("searchInput").addEventListener("focus", () => {
+        if (suggestionResults.length) {
+          renderSuggestions(suggestionResults);
+        }
+      });
+
+      $("poiButton").addEventListener("click", searchNearbyPois);
+
+      $("closePoi").addEventListener("click", () => {
+        $("poiPanel").hidden = true;
+      });
+
       $("homeButton").addEventListener("click", goHome);
 
       $("flightButton").addEventListener("click", () => {
@@ -1164,6 +1623,15 @@
 
       $("closeInfo").addEventListener("click", () => {
         $("infoPanel").hidden = true;
+      });
+
+      document.addEventListener("click", (event) => {
+        if (
+          !$("searchForm").contains(event.target) &&
+          !$("searchSuggestions").contains(event.target)
+        ) {
+          hideSuggestions();
+        }
       });
     }
 
@@ -1400,10 +1868,6 @@
           infoBox: false,
           selectionIndicator: false,
           useBrowserRecommendedResolution: true
-        });
-
-        ionGeocoder = new Cesium.IonGeocoderService({
-          scene: viewer.scene
         });
       } catch (error) {
         console.error("Cesium初期化エラー:", error);
