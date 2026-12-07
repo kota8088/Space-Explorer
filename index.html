@@ -3,18 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>space-map</title>
+  <title>SPACE MAP</title>
   <link rel="icon" href="data:,">
 
   <link
     rel="stylesheet"
     href="https://cesium.com/downloads/cesiumjs/releases/1.147/Build/Cesium/Widgets/widgets.css">
+  <link rel="preconnect" href="https://cesium.com">
+  <link rel="preconnect" href="https://api.cesium.com" crossorigin>
 
   <script>
     window.CESIUM_BASE_URL =
       "https://cesium.com/downloads/cesiumjs/releases/1.147/Build/Cesium/";
   </script>
-  <script src="https://cesium.com/downloads/cesiumjs/releases/1.147/Build/Cesium/Cesium.js"></script>
+  <script src="./cesium-config.js"></script>
+  <script defer src="https://cesium.com/downloads/cesiumjs/releases/1.147/Build/Cesium/Cesium.js"></script>
 
   <style>
     :root {
@@ -165,6 +168,16 @@
       cursor: pointer;
     }
 
+    .layer-picker {
+      flex-wrap: wrap;
+    }
+
+    .layer-status {
+      color: var(--muted);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
     .top-actions {
       display: flex;
       flex-wrap: wrap;
@@ -233,6 +246,43 @@
     #poiContent {
       max-height: min(60vh, 480px);
       overflow: auto;
+    }
+
+    #guidePanel {
+      width: min(430px, calc(100vw - 24px));
+      max-height: min(72vh, 700px);
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+
+    .guide-content {
+      color: var(--text);
+      line-height: 1.7;
+    }
+
+    .guide-content h2,
+    .guide-content h3 {
+      margin: 18px 0 7px;
+      font-size: 15px;
+    }
+
+    .guide-content h2:first-child { margin-top: 0; }
+    .guide-content p { margin: 8px 0; }
+    .guide-content ul { margin: 6px 0 12px; padding-left: 22px; }
+    .guide-content li { margin: 4px 0; }
+
+    .guide-content code {
+      padding: 1px 5px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: rgba(118, 186, 255, .1);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+
+    .guide-source {
+      display: inline-block;
+      margin-top: 14px;
+      color: var(--accent);
     }
 
     .poi-item {
@@ -364,13 +414,21 @@
     <div class="layer-picker">
       <label for="layerSelect">レイヤー</label>
       <select id="layerSelect" aria-label="表示するレイヤー">
-        <option value="bingAerial">航空写真</option>
-        <option value="googleContour">地形</option>
-        <option value="googleRoadmap">道路地図</option>
-        <option value="googleSatellite">衛星写真</option>
-        <option value="googleSatelliteLabels">衛星写真＋ラベル</option>
-        <option value="google3d">Google Photorealistic 3D Tiles</option>
+        <optgroup label="画像・地図">
+          <option value="bingAerial">Bing 航空写真</option>
+          <option value="googleContour">Google 地形</option>
+          <option value="googleLabels">Google ラベル</option>
+          <option value="googleRoadmap">Google 道路地図</option>
+          <option value="googleSatellite">Google 衛星写真</option>
+          <option value="googleSatelliteLabels">Google 衛星写真＋ラベル</option>
+        </optgroup>
+        <optgroup label="3D">
+          <option value="google3d">Google フォトリアル 3D</option>
+          <option value="mars">火星 3D</option>
+          <option value="moon">月 3D</option>
+        </optgroup>
       </select>
+      <span id="layerStatus" class="layer-status" role="status" aria-live="polite"></span>
     </div>
 
     <form id="searchForm" class="search-form" role="search" autocomplete="off">
@@ -389,6 +447,7 @@
       <button type="button" id="poiButton">周辺施設</button>
       <button type="button" id="homeButton">全体表示</button>
       <button type="button" id="flightButton">飛行開始</button>
+      <button type="button" id="guideButton">使い方</button>
       <button type="button" id="infoButton">情報</button>
     </div>
   </header>
@@ -427,6 +486,19 @@
     <div id="infoContent" class="subtle"></div>
   </aside>
 
+  <aside id="guidePanel" class="panel" aria-labelledby="guideTitle" hidden>
+    <div class="panel-heading">
+      <strong id="guideTitle">サイト概要・操作方法</strong>
+      <button type="button" id="closeGuide" aria-label="閉じる">×</button>
+    </div>
+    <div id="guideContent" class="guide-content" aria-live="polite">
+      ガイドを読み込み中…
+    </div>
+    <a class="guide-source" href="./guide.md" target="_blank" rel="noopener">
+      Markdown原文を開く
+    </a>
+  </aside>
+
   <aside id="poiPanel" class="panel" hidden>
     <div class="panel-heading">
       <strong>周辺施設</strong>
@@ -450,6 +522,11 @@ const LAYERS = {
     assetId: 3830186,
     type: "imagery"
   },
+  googleLabels: {
+    name: "Google ラベル",
+    assetId: 3830185,
+    type: "imagery"
+  },
   googleRoadmap: {
     name: "道路地図",
     assetId: 3830184,
@@ -466,8 +543,18 @@ const LAYERS = {
     type: "imagery"
   },
   google3d: {
-    name: "Google Photorealistic 3D Tiles",
+    name: "Google フォトリアル 3D",
     assetId: 2275207,
+    type: "tiles"
+  },
+  mars: {
+    name: "火星 3D",
+    assetId: 3644333,
+    type: "tiles"
+  },
+  moon: {
+    name: "月 3D",
+    assetId: 2684829,
     type: "tiles"
   }
 };
@@ -545,28 +632,6 @@ function looksLikeAuthError(error) {
     details.includes("unauthorized");
 }
 
-async function fetchIonToken() {
-  const response = await fetch("/api/cesium-token", {
-    method: "GET",
-    cache: "no-store",
-    headers: { Accept: "application/json" }
-  });
-
-  if (!response.ok) {
-    throw new Error(`トークンAPIの応答: HTTP ${response.status}`);
-  }
-
-  const data = await response.json();
-
-  if (typeof data.token !== "string" || !data.token.trim()) {
-    throw new Error(
-      "/api/cesium-token から有効な token が返されませんでした。"
-    );
-  }
-
-  return data.token.trim();
-}
-
 function renderInfo(state = "読み込み中") {
   const layer = LAYERS[activeLayerKey];
 
@@ -577,6 +642,83 @@ function renderInfo(state = "読み込み中") {
     `周辺施設: Overpass API\n` +
     `フライト: 利用可能\n` +
     `状態: ${state}`;
+}
+
+function appendGuideInline(parent, text) {
+  const tokenPattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let start = 0;
+
+  for (const match of text.matchAll(tokenPattern)) {
+    const index = match.index;
+    parent.appendChild(document.createTextNode(text.slice(start, index)));
+
+    const token = match[0];
+    const element = document.createElement(token.startsWith("**") ? "strong" : "code");
+    element.textContent = token.startsWith("**")
+      ? token.slice(2, -2)
+      : token.slice(1, -1);
+    parent.appendChild(element);
+    start = index + token.length;
+  }
+
+  parent.appendChild(document.createTextNode(text.slice(start)));
+}
+
+function renderGuideMarkdown(markdown) {
+  const container = $("guideContent");
+  container.replaceChildren();
+  let list = null;
+
+  for (const line of markdown.split(/\r?\n/)) {
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      list = null;
+      continue;
+    }
+
+    const heading = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    const item = /^[-*]\s+(.+)$/.exec(trimmed);
+
+    if (heading) {
+      list = null;
+      const element = document.createElement(heading[1].length === 1 ? "h2" : "h3");
+      appendGuideInline(element, heading[2]);
+      container.appendChild(element);
+    } else if (item) {
+      if (!list) {
+        list = document.createElement("ul");
+        container.appendChild(list);
+      }
+
+      const element = document.createElement("li");
+      appendGuideInline(element, item[1]);
+      list.appendChild(element);
+    } else {
+      list = null;
+      const element = document.createElement("p");
+      appendGuideInline(element, trimmed);
+      container.appendChild(element);
+    }
+  }
+}
+
+async function loadGuide() {
+  try {
+    const response = await fetch("./guide.md", {
+      headers: { Accept: "text/markdown, text/plain" }
+    });
+
+    if (!response.ok) {
+      throw new Error(`guide.md の読み込みに失敗しました (HTTP ${response.status})`);
+    }
+
+    renderGuideMarkdown(await response.text());
+  } catch (error) {
+    console.error("ガイドの読み込みエラー:", error);
+    $("guideContent").textContent =
+      `ガイドを読み込めませんでした。\n${getErrorDetails(error)}`;
+  }
 }
 
 function removeCurrentTileset() {
@@ -1087,6 +1229,8 @@ async function loadActiveLayer() {
   viewer.scene.skyAtmosphere.show = true;
 
   setStatus(`${layer.name}を読み込み中…`);
+  $("layerStatus").textContent = "読み込み中…";
+  $("layerSelect").setAttribute("aria-busy", "true");
   renderInfo("データ読み込み中");
 
   try {
@@ -1107,6 +1251,8 @@ async function loadActiveLayer() {
       viewer.scene.requestRender();
 
       setStatus(`${layer.name}を表示しています。`);
+      $("layerStatus").textContent = "表示中";
+      $("layerSelect").removeAttribute("aria-busy");
       renderInfo("読み込み完了");
       return;
     }
@@ -1121,7 +1267,8 @@ async function loadActiveLayer() {
     }
 
     tileset.show = true;
-    tileset.maximumScreenSpaceError = 16;
+    tileset.maximumScreenSpaceError = 24;
+    tileset.dynamicScreenSpaceError = true;
 
     if (tileset.tileFailed) {
       tileset.tileFailed.addEventListener((event) => {
@@ -1135,10 +1282,18 @@ async function loadActiveLayer() {
     viewer.scene.globe.show = false;
     viewer.scene.skyAtmosphere.show = true;
 
-    showEarthView();
+    if (activeLayerKey === "google3d") {
+      showEarthView();
+    } else {
+      viewer.camera.flyToBoundingSphere(tileset.boundingSphere, {
+        duration: 1.2
+      });
+    }
     viewer.scene.requestRender();
 
     setStatus(`${layer.name}を表示しています。`);
+    $("layerStatus").textContent = "表示中";
+    $("layerSelect").removeAttribute("aria-busy");
     renderInfo("読み込み完了");
   } catch (error) {
     if (requestId !== tilesetGeneration) return;
@@ -1160,6 +1315,8 @@ async function loadActiveLayer() {
       `${layer.name}を読み込めません。\n` +
       `${details}${authHint}`
     );
+    $("layerStatus").textContent = "読み込み失敗";
+    $("layerSelect").removeAttribute("aria-busy");
 
     renderInfo(`読み込み失敗: ${details}`);
   }
@@ -1229,8 +1386,9 @@ function getPhotonPlaceDetail(feature) {
 }
 
 async function fetchPhotonResults(query, signal) {
-  const url = new URL("/api/photon", window.location.origin);
+  const url = new URL("https://photon.komoot.io/api/");
   url.searchParams.set("q", query);
+  url.searchParams.set("limit", "7");
 
   const response = await fetch(url, {
     signal,
@@ -1264,8 +1422,11 @@ async function fetchLocationResults(query) {
   }
 
   try {
-    const url = new URL("/api/nominatim", window.location.origin);
+    const url = new URL("https://nominatim.openstreetmap.org/search");
     url.searchParams.set("q", query);
+    url.searchParams.set("format", "geojson");
+    url.searchParams.set("addressdetails", "1");
+    url.searchParams.set("limit", "7");
 
     const response = await fetch(url, {
       headers: { Accept: "application/geo+json, application/json" }
@@ -1504,26 +1665,51 @@ function getPoiCategory(tags = {}) {
 }
 
 async function fetchOverpass(latitude, longitude, radius = 1000) {
-  const response = await fetch("/api/overpass", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ latitude, longitude, radius })
-  });
+  const query =
+    `[out:json][timeout:20];` +
+    `(` +
+    `nwr(around:${radius},${latitude},${longitude})[amenity][name];` +
+    `nwr(around:${radius},${latitude},${longitude})[shop][name];` +
+    `nwr(around:${radius},${latitude},${longitude})[tourism][name];` +
+    `nwr(around:${radius},${latitude},${longitude})[leisure][name];` +
+    `);out center tags 100;`;
+  const endpoints = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter"
+  ];
+  let lastError = null;
 
-  const data = await response.json().catch(() => ({}));
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
+        },
+        body: new URLSearchParams({ data: query }),
+        signal: AbortSignal.timeout(25000)
+      });
+      const body = await response.text();
 
-  if (!response.ok) {
-    throw new Error(
-      data.detail
-        ? `${data.error || "Overpass APIエラー"}: ${data.detail}`
-        : `${data.error || "Overpass APIエラー"} (HTTP ${response.status})`
-    );
+      if (!response.ok) {
+        lastError = new Error(`HTTP ${response.status}: ${body.slice(0, 300)}`);
+        continue;
+      }
+
+      try {
+        return JSON.parse(body);
+      } catch {
+        lastError = new Error("OverpassからJSON以外の応答が返されました。");
+      }
+    } catch (error) {
+      lastError = error;
+    }
   }
 
-  return data;
+  throw new Error(
+    `Overpass APIに接続できません: ${getErrorDetails(lastError)}`
+  );
 }
 
 function renderPoiList(elements) {
@@ -1701,12 +1887,23 @@ function setupControls() {
   });
 
   $("infoButton").addEventListener("click", () => {
+    $("guidePanel").hidden = true;
     $("infoPanel").hidden = !$("infoPanel").hidden;
     renderInfo();
   });
 
   $("closeInfo").addEventListener("click", () => {
     $("infoPanel").hidden = true;
+  });
+
+  $("guideButton").addEventListener("click", () => {
+    $("infoPanel").hidden = true;
+    $("guidePanel").hidden = !$("guidePanel").hidden;
+    if (!$("guidePanel").hidden) loadGuide();
+  });
+
+  $("closeGuide").addEventListener("click", () => {
+    $("guidePanel").hidden = true;
   });
 
   document.addEventListener("click", (event) => {
@@ -1933,12 +2130,18 @@ async function start() {
   setStatus("トークンを取得中…");
 
   try {
-    Cesium.Ion.defaultAccessToken = await fetchIonToken();
+    const token = window.CESIUM_ION_TOKEN;
+    if (typeof token !== "string" || !token.trim()) {
+      throw new Error(
+        "Cesiumトークンがありません。.envのCESIUM_ION_TOKENを設定してビルドしてください。"
+      );
+    }
+    Cesium.Ion.defaultAccessToken = token.trim();
   } catch (error) {
     console.error("トークン取得エラー:", error);
     setStatus(
       `トークンを取得できません。\n${getErrorDetails(error)}\n` +
-      "/api/cesium-token とサーバー側の環境変数を確認してください。"
+      "CESIUM_ION_TOKENの設定を確認してください。"
     );
     return;
   }
@@ -1997,12 +2200,15 @@ async function start() {
   });
 
   $("layerSelect").value = activeLayerKey;
+  loadGuide();
 
-  showEarthView();
+  if (LAYERS[activeLayerKey].type === "imagery" || activeLayerKey === "google3d") {
+    showEarthView();
+  }
   await loadActiveLayer();
 }
 
-start();
+document.addEventListener("DOMContentLoaded", start, { once: true });
 </script>
 </body>
 </html>

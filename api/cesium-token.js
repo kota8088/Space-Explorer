@@ -3,7 +3,7 @@ export default function handler(req, res) {
     return res.status(405).end();
   }
 
-  const token = process.env.cesium_ion_token;
+  const token = process.env.CESIUM_ION_TOKEN;
   
   if (!token) {
     return res.status(500).json({
